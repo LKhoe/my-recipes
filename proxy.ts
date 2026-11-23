@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionCookie } from "better-auth/cookies";
+import { buildCsp, newNonce } from "@/lib/csp";
 
 const AUTH_PATHS = ["/login", "/signup"];
 
@@ -27,7 +28,14 @@ export function proxy(request: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
-  return NextResponse.next();
+  // Report-Only for now (see lib/csp.ts). The request header is what makes Next.js stamp the nonce
+  // on its inline scripts.
+  const csp = buildCsp(newNonce(), process.env.NODE_ENV !== "production");
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set("Content-Security-Policy-Report-Only", csp);
+  const response = NextResponse.next({ request: { headers: requestHeaders } });
+  response.headers.set("Content-Security-Policy-Report-Only", csp);
+  return response;
 }
 
 export const config = {
