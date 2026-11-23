@@ -3,7 +3,7 @@ import type { NextConfig } from "next";
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { version } = require("./package.json");
 
-// Security headers for every route (DECISIONS.md "S6"). No CSP yet. Permissions-Policy turns off
+// Security headers for every route (DECISIONS.md "S6"). The CSP (Report-Only for now) is set in proxy.ts, lib/csp.ts. Permissions-Policy turns off
 // only what the app never uses; features it does use (clipboard for pasting photos and copying
 // invites, Web Share, screen wake lock in cook mode, the YouTube embed's autoplay/fullscreen/
 // picture-in-picture, which the iframe's own `allow` attribute delegates) are left at their defaults.
