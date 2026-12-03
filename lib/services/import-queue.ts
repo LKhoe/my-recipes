@@ -19,7 +19,6 @@ import { PageFetchError } from "@/lib/services/html-fetch";
 import { importRecipeFromUrl } from "@/lib/services/import";
 import { LLMExtractionError, LLMLimitError } from "@/lib/services/llm";
 import { createRecipe } from "@/lib/services/recipe";
-import { photoStore } from "@/lib/services/photo-store";
 import { CaptionsBlockedError } from "@/lib/services/youtube";
 import type { RecipeDraft, RecipeInput } from "@/types";
 
@@ -343,12 +342,11 @@ async function importNewRecipe(item: ClaimedItem, draft: RecipeDraft) {
   }
 
   // Imported recipes wait for their author's review (see ReviewPendingNotice).
-  const { id: recipeId } = await createRecipe(item.userId, parsed.data, { reviewPending: true });
-  if (draft.imageUrl) {
-    await photoStore.addRecipePhoto(recipeId, { url: draft.imageUrl }).catch((err) =>
-      console.warn(`[import-queue] ${item.videoId}: photo not attached:`, (err as Error).message),
-    );
-  }
+  const { id: recipeId, coverAttached } = await createRecipe(item.userId, parsed.data, {
+    reviewPending: true,
+    coverUrl: draft.imageUrl,
+  });
+  if (!coverAttached) console.warn(`[import-queue] ${item.videoId}: photo not attached`);
   await finishItem(item.id, "done", { recipeId });
 }
 

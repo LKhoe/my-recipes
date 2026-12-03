@@ -31,7 +31,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Dados da receita inválidos." }, { status: 400 });
   }
 
-  const { reviewPending, ...input } = parsed.data;
-  const created = await createRecipe(session.user.id, input, { reviewPending });
+  const { reviewPending, coverUrl, ...input } = parsed.data;
+  const created = await createRecipe(session.user.id, input, { reviewPending, coverUrl });
   return NextResponse.json(created, { status: 201 });
 }

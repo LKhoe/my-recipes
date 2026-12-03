@@ -12,6 +12,7 @@ import {
   tag,
   user,
 } from "@/lib/db/schema";
+import { photoStore, type PhotoStore } from "@/lib/services/photo-store";
 import { findOrCreateIngredient } from "@/lib/services/ingredient";
 import { cleanAlternativeFlags } from "@/lib/ingredient-alternatives";
 import { normalizeGroupLabel } from "@/lib/ingredient-groups";
@@ -68,13 +69,31 @@ async function replaceRecipeAssociations(
   }
 }
 
+export type CreateRecipeOptions = {
+  reviewPending?: boolean;
+  /**
+   * The source page's or video's photo (SPEC §4.6), attached as photo 0 once the recipe exists.
+   * The photo store decides whether it is kept as a URL or re-hosted, and `safeFetch` guards the
+   * download, so this can come straight from the browser.
+   */
+  coverUrl?: string | null;
+};
+
+export type CreateRecipeDeps = { photoStore?: Pick<PhotoStore, "addRecipePhoto"> };
+
+/**
+ * `coverAttached` is false when a cover was asked for but couldn't be attached (fetch failed, not
+ * an image...): the recipe is kept anyway and the user can add a photo by hand. Without a cover it
+ * is always true.
+ */
 export async function createRecipe(
   authorId: string,
   input: RecipeInput,
-  opts: { reviewPending?: boolean } = {},
-): Promise<{ id: string }> {
-  return db.transaction(async (tx) => {
-    const [created] = await tx
+  opts: CreateRecipeOptions = {},
+  { photoStore: store = photoStore }: CreateRecipeDeps = {},
+): Promise<{ id: string; coverAttached: boolean }> {
+  const created = await db.transaction(async (tx) => {
+    const [row] = await tx
       .insert(recipe)
       .values({
         authorId,
@@ -90,10 +109,25 @@ export async function createRecipe(
       })
       .returning({ id: recipe.id });
 
-    await replaceRecipeAssociations(tx as unknown as typeof db, created.id, input);
+    await replaceRecipeAssociations(tx as unknown as typeof db, row.id, input);
 
-    return created;
+    return row;
   });
+
+  // After the commit: the photo store writes its row through `db`, and a slow download shouldn't
+  // hold the transaction open. The recipe has no photos yet, so the cover is photo 0.
+  let coverAttached = true;
+  if (opts.coverUrl) {
+    try {
+      await store.addRecipePhoto(created.id, { url: opts.coverUrl });
+    } catch (err) {
+      coverAttached = false;
+      // The message only: never the URL's query string or a stack with request details.
+      console.warn(`[recipe] ${created.id}: cover not attached:`, (err as Error).message);
+    }
+  }
+
+  return { id: created.id, coverAttached };
 }
 
 /** `markReviewed` clears the pending-review flag; callers only pass it for the recipe's author. */
