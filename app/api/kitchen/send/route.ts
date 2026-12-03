@@ -2,11 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { headers } from "next/headers";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
-import { sendToKitchen } from "@/lib/services/kitchen";
+import { sendToKitchen } from "@/lib/services/kitchen-session";
 
 const bodySchema = z.object({
-  recipeId: z.string(),
-  servingsOverride: z.number().int().positive().nullable(),
+  recipeId: z.string().min(1),
+  // Range checks (> 0) are the session's, so the answer is the same 400 from any caller.
+  factor: z.number().max(1000).default(1),
 });
 
 export async function POST(request: NextRequest) {
@@ -20,6 +21,12 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "recipeId é obrigatório" }, { status: 400 });
   }
 
-  await sendToKitchen(parsed.data.recipeId, parsed.data.servingsOverride);
+  const result = await sendToKitchen(parsed.data.recipeId, parsed.data.factor);
+  if (result === "not-found") {
+    return NextResponse.json({ error: "Receita não encontrada" }, { status: 404 });
+  }
+  if (result === "invalid-factor") {
+    return NextResponse.json({ error: "O fator deve ser maior que zero" }, { status: 400 });
+  }
   return NextResponse.json({ ok: true });
 }

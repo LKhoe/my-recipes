@@ -8,6 +8,7 @@ import {
   minutesForSpeech,
   parseChoice,
   parseIsoDurationMinutes,
+  quantityAnswerSpeech,
   quantitySentence,
   ssmlEscape,
   stepSpeech,
@@ -166,5 +167,22 @@ describe("sentences", () => {
 
   it("escapes SSML markup", () => {
     expect(ssmlEscape('Leve ao forno a <180 °C> & "sirva"')).toBe('Leve ao forno a &lt;180 °C&gt; &amp; "sirva"');
+  });
+});
+
+describe("quantityAnswerSpeech", () => {
+  it("says a shared amount once and an option's own amount after it", () => {
+    expect(quantityAnswerSpeech({ name: "manteiga ou margarina", quantity: 100, unit: "g", note: null, others: [] })).toBe(
+      "De manteiga ou margarina, são 100 gramas.",
+    );
+    expect(
+      quantityAnswerSpeech({
+        name: "manteiga",
+        quantity: 100,
+        unit: "g",
+        note: null,
+        others: [{ name: "óleo", quantity: 90, unit: "ml", note: null }],
+      }),
+    ).toBe("De manteiga, são 100 gramas, ou 90 mililitros de óleo.");
   });
 });

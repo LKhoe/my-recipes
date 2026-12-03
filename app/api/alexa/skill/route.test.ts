@@ -1,10 +1,13 @@
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/services/kitchen", () => ({
-  getActiveKitchenRecipe: vi.fn().mockResolvedValue(null),
+vi.mock("@/lib/services/kitchen-session", () => ({
+  currentKitchen: vi.fn().mockResolvedValue(null),
   sendToKitchen: vi.fn(),
-  advanceKitchenStep: vi.fn(),
+  goToStep: vi.fn(),
+  quantityOf: vi.fn(),
+}));
+vi.mock("@/lib/services/alexa-mute", () => ({
   getAlexaMuted: vi.fn().mockResolvedValue(false),
   setAlexaMuted: vi.fn(),
 }));

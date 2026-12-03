@@ -1,22 +1,20 @@
 import { notFound } from "next/navigation";
 import { getSession } from "@/lib/session";
 import { getRecipeById } from "@/lib/services/recipe";
-import { getKitchenState } from "@/lib/services/kitchen";
+import { currentKitchen } from "@/lib/services/kitchen-session";
 import { CookModeClient } from "@/components/recipes/CookModeClient";
 
 export default async function CookModePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const session = await getSession();
   // Visitors cook from the page alone: without a session the household kitchen isn't read, so
-  // their step changes are never pushed to it.
-  const [recipe, kitchenState] = await Promise.all([
-    getRecipeById(id),
-    session?.user ? getKitchenState() : null,
-  ]);
+  // their step and scale changes are never pushed to it.
+  const [recipe, kitchen] = await Promise.all([getRecipeById(id), session?.user ? currentKitchen() : null]);
 
   if (!recipe) notFound();
 
-  const isActiveInKitchen = kitchenState?.activeRecipeId === recipe.id;
+  // While this is the kitchen's recipe, cook mode starts where the kitchen is and follows it.
+  const active = kitchen?.recipe.id === recipe.id ? kitchen : null;
 
   return (
     <CookModeClient
@@ -25,8 +23,9 @@ export default async function CookModePage({ params }: { params: Promise<{ id: s
       originalServings={recipe.servings}
       ingredients={recipe.ingredients}
       steps={recipe.steps}
-      isActiveInKitchen={isActiveInKitchen}
-      initialStepIndex={isActiveInKitchen ? kitchenState!.currentStepIndex : 0}
+      isActiveInKitchen={Boolean(active)}
+      initialStepIndex={active?.currentStepIndex ?? 0}
+      initialFactor={active?.factor ?? 1}
       canSubstitute={Boolean(session?.user)}
     />
   );

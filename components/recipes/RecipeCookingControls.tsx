@@ -22,7 +22,7 @@ export function RecipeCookingControls({
   /** The kitchen is the household's, so only a logged-in member can put a recipe on it. */
   canSendToKitchen: boolean;
 }) {
-  const [servings, setServings] = useState(originalServings);
+  const [factor, setFactor] = useState(1);
 
   return (
     <div className="flex flex-col gap-4">
@@ -33,13 +33,13 @@ export function RecipeCookingControls({
           </Link>
         </Button>
         {canSendToKitchen && (
-          <SendToKitchenButton recipeId={recipeId} servings={servings} isActive={isActiveInKitchen} />
+          <SendToKitchenButton recipeId={recipeId} factor={factor} isActive={isActiveInKitchen} />
         )}
       </div>
       <ScalableIngredients
         originalServings={originalServings}
         ingredients={ingredients}
-        onServingsChange={setServings}
+        onFactorChange={setFactor}
         substituteRecipeId={canSendToKitchen ? recipeId : undefined}
       />
     </div>

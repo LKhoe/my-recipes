@@ -15,6 +15,16 @@ type NavigatorWithWakeLock = Navigator & {
   wakeLock?: { request: (type: "screen") => Promise<WakeLockSentinelLike> };
 };
 
+/** PATCHes the kitchen; `onNotActive` when it answers that this recipe is no longer the active one. */
+function pushToKitchen(url: string, body: Record<string, unknown>, onNotActive: () => void) {
+  fetch(url, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((data: { applied?: boolean } | null) => {
+      if (data?.applied === false) onNotActive();
+    })
+    .catch(() => {});
+}
+
 function StepTimer({ stepIndex, durationMinutes }: { stepIndex: number; durationMinutes: number }) {
   const [remaining, setRemaining] = useState(durationMinutes * 60);
   const [running, setRunning] = useState(false);
@@ -106,6 +116,7 @@ export function CookModeClient({
   steps,
   isActiveInKitchen,
   initialStepIndex,
+  initialFactor,
   canSubstitute,
 }: {
   recipeId: string;
@@ -115,6 +126,8 @@ export function CookModeClient({
   steps: RecipeStep[];
   isActiveInKitchen: boolean;
   initialStepIndex: number;
+  /** The kitchen's factor while this is its active recipe, else 1. */
+  initialFactor: number;
   /** "Não tenho" on each ingredient, for signed-in members. */
   canSubstitute: boolean;
 }) {
@@ -124,7 +137,15 @@ export function CookModeClient({
   const [direction, setDirection] = useState<"forward" | "back">("forward");
   const [checkedSteps, setCheckedSteps] = useState<Set<number>>(new Set());
   const [ingredientsOpen, setIngredientsOpen] = useState(false);
-  const { factor, servings, setFactor, adjustServings } = useIngredientScaling(originalServings);
+  // Follows the kitchen while this recipe is its active one; stops for good once the kitchen
+  // answers that another recipe took its place (a stale tab must not move the new one).
+  const [following, setFollowing] = useState(isActiveInKitchen);
+  const { factor, servings, setFactor, adjustServings } = useIngredientScaling(originalServings, {
+    initialFactor,
+    onFactorChange: (next) => {
+      if (following) pushToKitchen("/api/kitchen/scale", { recipeId, factor: next }, () => setFollowing(false));
+    },
+  });
   const isFirstRender = useRef(true);
 
   // Screen Wake Lock API — keeps the display on for the duration of cooking. Released on unmount,
@@ -155,19 +176,15 @@ export function CookModeClient({
     };
   }, []);
 
-  // SPEC §4.1a: sync progress to KitchenState only while this recipe is still the active one.
+  // SPEC §4.1a: sync progress to the kitchen only while this recipe is still the active one.
   useEffect(() => {
     if (isFirstRender.current) {
       isFirstRender.current = false;
       return;
     }
-    if (!isActiveInKitchen) return;
-    fetch("/api/kitchen/step", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ recipeId, currentStepIndex }),
-    }).catch(() => {});
-  }, [currentStepIndex, isActiveInKitchen, recipeId]);
+    if (!following) return;
+    pushToKitchen("/api/kitchen/step", { recipeId, currentStepIndex }, () => setFollowing(false));
+  }, [currentStepIndex, following, recipeId]);
 
   const step = steps[currentStepIndex];
   const isLastStep = currentStepIndex === steps.length - 1;

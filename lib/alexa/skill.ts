@@ -8,18 +8,18 @@ import type { Response } from "ask-sdk-model";
 import { formatIngredientChoice, formatIngredientLine } from "@/lib/format";
 import { groupAlternatives } from "@/lib/ingredient-alternatives";
 import { groupIngredientSections } from "@/lib/ingredient-groups";
+import { getAlexaMuted, setAlexaMuted } from "@/lib/services/alexa-mute";
 import {
-  advanceKitchenStep,
-  getActiveKitchenRecipe,
-  getAlexaMuted,
+  currentKitchen,
+  goToStep,
+  quantityOf,
   sendToKitchen,
-  setAlexaMuted,
-  type ActiveKitchenRecipe,
-} from "@/lib/services/kitchen";
+  type KitchenSession,
+} from "@/lib/services/kitchen-session";
 import { LLMLimitError } from "@/lib/services/llm";
 import { searchRecipesByTitle } from "@/lib/services/recipe";
 import { pickConfidentMatch } from "@/lib/recipe-search";
-import { findRecipeIngredient, ingredientKey, suggestSubstitutes } from "@/lib/services/substitution";
+import { ingredientKey, suggestSubstitutes } from "@/lib/services/substitution";
 import {
   absoluteImageUrl,
   APL_INTERFACE,
@@ -39,7 +39,7 @@ import {
   minutesForSpeech,
   parseChoice,
   parseIsoDurationMinutes,
-  quantitySentence,
+  quantityAnswerSpeech,
   ssmlEscape,
   stepSpeech,
   substitutionSpeech,
@@ -75,7 +75,7 @@ function setSession(h: HandlerInput, state: SessionState) {
 }
 
 /** The phase this request is in; a fresh session with a recipe in the kitchen is cooking it. */
-function currentPhase(h: HandlerInput, kitchen: ActiveKitchenRecipe | null): Phase | null {
+function currentPhase(h: HandlerInput, kitchen: KitchenSession | null): Phase | null {
   const phase = session(h).phase;
   if (phase) return phase;
   return kitchen && kitchen.recipe.steps.length > 0 ? "steps" : null;
@@ -97,7 +97,7 @@ type Reply = {
   listen?: string;
   end?: boolean;
   /** When muted, a spoken-only answer is shown on this recipe's current screen instead. */
-  kitchen?: ActiveKitchenRecipe | null;
+  kitchen?: KitchenSession | null;
 };
 
 /**
@@ -126,7 +126,7 @@ function reply(h: HandlerInput, { speech, screen, listen, end, kitchen }: Reply)
   return builder.getResponse();
 }
 
-function ingredientRows(kitchen: ActiveKitchenRecipe): IngredientRow[] {
+function ingredientRows(kitchen: KitchenSession): IngredientRow[] {
   const rows: IngredientRow[] = [];
   for (const section of groupIngredientSections(kitchen.recipe.ingredients)) {
     if (section.group) rows.push({ kind: "header", text: section.group, name: "" });
@@ -145,11 +145,11 @@ function ingredientRows(kitchen: ActiveKitchenRecipe): IngredientRow[] {
   return rows;
 }
 
-function recipeImage(kitchen: ActiveKitchenRecipe): string {
+function recipeImage(kitchen: KitchenSession): string {
   return absoluteImageUrl(kitchen.recipe.images[0]?.path);
 }
 
-function ingredientsView(kitchen: ActiveKitchenRecipe, callout?: Callout | null): RenderDirective {
+function ingredientsView(kitchen: KitchenSession, callout?: Callout | null): RenderDirective {
   return ingredientsScreen({
     title: kitchen.recipe.title,
     servingsLabel: kitchen.servings ? ` (${kitchen.servings} porções)` : "",
@@ -160,7 +160,7 @@ function ingredientsView(kitchen: ActiveKitchenRecipe, callout?: Callout | null)
   });
 }
 
-function stepView(kitchen: ActiveKitchenRecipe, index: number, callout?: Callout | null): RenderDirective {
+function stepView(kitchen: KitchenSession, index: number, callout?: Callout | null): RenderDirective {
   return stepScreen({
     title: kitchen.recipe.title,
     stepIndex: index,
@@ -171,13 +171,13 @@ function stepView(kitchen: ActiveKitchenRecipe, index: number, callout?: Callout
 }
 
 /** The screen for where the cook is now, e.g. after a spoken answer that changed nothing on it. */
-function currentView(h: HandlerInput, kitchen: ActiveKitchenRecipe, callout?: Callout | null): RenderDirective {
+function currentView(h: HandlerInput, kitchen: KitchenSession, callout?: Callout | null): RenderDirective {
   return currentPhase(h, kitchen) === "ingredients" || kitchen.recipe.steps.length === 0
     ? ingredientsView(kitchen, callout)
     : stepView(kitchen, kitchen.currentStepIndex, callout);
 }
 
-function speakStep(kitchen: ActiveKitchenRecipe, index: number): string {
+function speakStep(kitchen: KitchenSession, index: number): string {
   const step = kitchen.recipe.steps[index];
   return stepSpeech(index, kitchen.recipe.steps.length, step.text, step.durationMinutes);
 }
@@ -201,8 +201,8 @@ function askForRecipe(h: HandlerInput, prefix = ""): Response {
 // ---------------------------------------------------------------------------
 
 async function startRecipe(h: HandlerInput, recipeId: string): Promise<Response> {
-  await sendToKitchen(recipeId, null);
-  const kitchen = await getActiveKitchenRecipe();
+  const sent = await sendToKitchen(recipeId, 1);
+  const kitchen = sent === "sent" ? await currentKitchen() : null;
   if (!kitchen) return askForRecipe(h, "Não consegui abrir essa receita. ");
 
   setSession(h, { phase: "ingredients" });
@@ -261,7 +261,7 @@ function chooserView(candidates: Candidate[]): RenderDirective {
 }
 
 /** The screen the conversation is on, drawn again (after the mute button). */
-function screenFor(h: HandlerInput, kitchen: ActiveKitchenRecipe | null): RenderDirective {
+function screenFor(h: HandlerInput, kitchen: KitchenSession | null): RenderDirective {
   const { phase, candidates } = session(h);
   if (phase === "choosing" && candidates?.length) return chooserView(candidates);
   if (kitchen && (phase === "ingredients" || phase === "steps")) return currentView(h, kitchen);
@@ -277,7 +277,7 @@ async function toggleMute(h: HandlerInput): Promise<Response> {
   const muted = !h.attributesManager.getRequestAttributes().muted;
   await setAlexaMuted(muted);
   h.attributesManager.setRequestAttributes({ muted });
-  const kitchen = await getActiveKitchenRecipe();
+  const kitchen = await currentKitchen();
   return reply(h, { speech: muted ? undefined : "Voz ativada.", screen: screenFor(h, kitchen) });
 }
 
@@ -295,7 +295,7 @@ async function selectCandidate(h: HandlerInput, choice: number | null): Promise<
 }
 
 async function goNext(h: HandlerInput): Promise<Response> {
-  const kitchen = await getActiveKitchenRecipe();
+  const kitchen = await currentKitchen();
   if (!kitchen) return askForRecipe(h);
   const phase = currentPhase(h, kitchen);
   const total = kitchen.recipe.steps.length;
@@ -330,14 +330,27 @@ async function goNext(h: HandlerInput): Promise<Response> {
     });
   }
 
-  const moved = await advanceKitchenStep("next");
-  const index = moved?.currentStepIndex ?? kitchen.currentStepIndex;
+  // The recipe just read: if someone sent another one since, this moves nothing.
+  const moved = await goToStep(kitchen.recipe.id, "next");
+  if (!moved) return kitchenChanged(h);
+  const index = moved.currentStepIndex;
   setSession(h, { phase: "steps" });
   return reply(h, { speech: speakStep(kitchen, index), screen: stepView(kitchen, index) });
 }
 
+/** A step move found another recipe in the kitchen (sent from the web meanwhile): start on it. */
+async function kitchenChanged(h: HandlerInput): Promise<Response> {
+  const kitchen = await currentKitchen();
+  if (!kitchen) return askForRecipe(h);
+  setSession(h, { phase: "ingredients" });
+  return reply(h, {
+    speech: `A receita na cozinha mudou. ${ingredientsSpeech(kitchen.recipe.title, kitchen.recipe.steps.length > 0)}`,
+    screen: ingredientsView(kitchen),
+  });
+}
+
 async function goPrevious(h: HandlerInput): Promise<Response> {
-  const kitchen = await getActiveKitchenRecipe();
+  const kitchen = await currentKitchen();
   if (!kitchen) return askForRecipe(h);
   const phase = currentPhase(h, kitchen);
 
@@ -354,13 +367,14 @@ async function goPrevious(h: HandlerInput): Promise<Response> {
     });
   }
 
-  const moved = await advanceKitchenStep("previous");
-  const index = moved?.currentStepIndex ?? kitchen.currentStepIndex;
+  const moved = await goToStep(kitchen.recipe.id, "previous");
+  if (!moved) return kitchenChanged(h);
+  const index = moved.currentStepIndex;
   return reply(h, { speech: speakStep(kitchen, index), screen: stepView(kitchen, index) });
 }
 
 async function repeat(h: HandlerInput): Promise<Response> {
-  const kitchen = await getActiveKitchenRecipe();
+  const kitchen = await currentKitchen();
   const phase = currentPhase(h, kitchen);
   if (!kitchen || !phase) return askForRecipe(h);
   if (phase === "choosing") {
@@ -384,7 +398,7 @@ async function repeat(h: HandlerInput): Promise<Response> {
 }
 
 async function showIngredients(h: HandlerInput): Promise<Response> {
-  const kitchen = await getActiveKitchenRecipe();
+  const kitchen = await currentKitchen();
   if (!kitchen) return askForRecipe(h);
   const wasCooking = currentPhase(h, kitchen) === "steps";
   setSession(h, { phase: "ingredients" });
@@ -397,14 +411,13 @@ async function showIngredients(h: HandlerInput): Promise<Response> {
 }
 
 async function answerQuantity(h: HandlerInput, name: string | null): Promise<Response> {
-  const kitchen = await getActiveKitchenRecipe();
+  const kitchen = await currentKitchen();
   if (!kitchen) return askForRecipe(h);
   if (!name) return reply(h, { speech: "Qual ingrediente?", listen: 'Diga, por exemplo, "quanto vai de açúcar".', kitchen });
 
-  const target = findRecipeIngredient(kitchen.recipe.ingredients, name);
-  if (!target) return reply(h, { speech: `Não encontrei ${name} em ${kitchen.recipe.title}.`, kitchen });
-  const quantity = target.quantity !== null ? target.quantity * kitchen.factor : null;
-  return reply(h, { speech: quantitySentence(target.ingredientName, quantity, target.unit, target.note), kitchen });
+  const answer = quantityOf(kitchen, name);
+  if (!answer) return reply(h, { speech: `Não encontrei ${name} em ${kitchen.recipe.title}.`, kitchen });
+  return reply(h, { speech: quantityAnswerSpeech(answer), kitchen });
 }
 
 type Outcome<T> = { kind: "ok"; value: T } | { kind: "timeout" } | { kind: "error"; error: unknown };
@@ -421,7 +434,7 @@ function withDeadline<T>(promise: Promise<T>, ms: number): Promise<Outcome<T>> {
 
 async function answerSubstitute(h: HandlerInput, name: string | null): Promise<Response> {
   const startedAt = Date.now();
-  const kitchen = await getActiveKitchenRecipe();
+  const kitchen = await currentKitchen();
   if (!kitchen) return askForRecipe(h);
   if (!name) {
     return reply(h, {
@@ -474,7 +487,7 @@ async function answerSubstitute(h: HandlerInput, name: string | null): Promise<R
 }
 
 async function setTimer(h: HandlerInput, durationSlot: string | null): Promise<Response> {
-  const kitchen = await getActiveKitchenRecipe();
+  const kitchen = await currentKitchen();
   if (!kitchen) return askForRecipe(h);
 
   const cooking = currentPhase(h, kitchen) === "steps";
@@ -500,7 +513,7 @@ async function setTimer(h: HandlerInput, durationSlot: string | null): Promise<R
 async function createTimerAndReply(
   h: HandlerInput,
   spec: TimerSpec,
-  kitchen: ActiveKitchenRecipe | null,
+  kitchen: KitchenSession | null,
   askPermission = true,
 ): Promise<Response> {
   const { apiEndpoint, apiAccessToken } = h.requestEnvelope.context.System;
@@ -536,7 +549,7 @@ function slot(h: HandlerInput, name: string): string | null {
 const LaunchHandler: RequestHandler = {
   canHandle: (h) => Alexa.getRequestType(h.requestEnvelope) === "LaunchRequest",
   async handle(h) {
-    const kitchen = await getActiveKitchenRecipe();
+    const kitchen = await currentKitchen();
     if (!kitchen || kitchen.recipe.steps.length === 0) return askForRecipe(h, "Olá! ");
 
     setSession(h, { phase: "resume" });
@@ -613,7 +626,7 @@ const PermissionResponseHandler: RequestHandler = {
   async handle(h) {
     const request = h.requestEnvelope.request as { token?: string; payload?: { status?: string } };
     const pending = parsePendingTimer(request.token);
-    const kitchen = await getActiveKitchenRecipe();
+    const kitchen = await currentKitchen();
     if (request.payload?.status !== "ACCEPTED" || !pending) {
       return reply(h, {
         speech: "Tudo bem. Sem essa permissão eu não consigo marcar timers; dá para ativar no app Alexa, nas configurações da skill.",
@@ -659,7 +672,7 @@ const TouchHandler: RequestHandler = {
 const HelpHandler: RequestHandler = {
   canHandle: (h) => isIntent(h, "AMAZON.HelpIntent"),
   async handle(h) {
-    const kitchen = await getActiveKitchenRecipe();
+    const kitchen = await currentKitchen();
     const phase = currentPhase(h, kitchen);
     const speech =
       phase === "choosing"

@@ -5,7 +5,7 @@ import { getSession } from "@/lib/session";
 import { getRecipeById } from "@/lib/services/recipe";
 import { getUserRating } from "@/lib/services/rating";
 import { getUserNote } from "@/lib/services/note";
-import { getKitchenState } from "@/lib/services/kitchen";
+import { currentKitchen } from "@/lib/services/kitchen-session";
 import { listCookPhotos } from "@/lib/services/cook-photo";
 import { listTips } from "@/lib/services/tip";
 import { imageSrc } from "@/lib/image-url";
@@ -30,11 +30,11 @@ export default async function RecipeDetailPage({ params }: { params: Promise<{ i
   // Visitors only see the recipe itself: ratings, notes, kitchen, cook photos and tips belong to
   // the circle, so none of it is read without a session.
   const userId = session?.user?.id ?? null;
-  const [rating, noteBody, kitchenState, cookPhotos, tips] = userId
+  const [rating, noteBody, kitchen, cookPhotos, tips] = userId
     ? await Promise.all([
         getUserRating(userId, id),
         getUserNote(userId, id),
-        getKitchenState(),
+        currentKitchen(),
         listCookPhotos(id),
         listTips(id),
       ])
@@ -44,7 +44,7 @@ export default async function RecipeDetailPage({ params }: { params: Promise<{ i
 
   const heroImage = recipe.images[0];
   const isAuthor = userId === recipe.authorId;
-  const isActiveInKitchen = kitchenState?.activeRecipeId === recipe.id;
+  const isActiveInKitchen = kitchen?.recipe.id === recipe.id;
 
   return (
     <div className="mx-auto max-w-3xl px-4 py-10">

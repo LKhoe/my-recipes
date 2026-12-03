@@ -8,17 +8,17 @@ import type { RecipeIngredientInput } from "@/types";
 export function ScalableIngredients({
   originalServings,
   ingredients,
-  onServingsChange,
+  onFactorChange,
   substituteRecipeId,
 }: {
   originalServings: number | null;
   ingredients: RecipeIngredientInput[];
-  /** Lets a parent (e.g. "Send to kitchen") know the servings the user is currently viewing. */
-  onServingsChange?: (servings: number | null) => void;
+  /** Lets a parent (e.g. "Send to kitchen") know the scale the user is currently viewing. */
+  onFactorChange?: (factor: number) => void;
   /** Shows "Não tenho" on each ingredient (signed-in members only). */
   substituteRecipeId?: string;
 }) {
-  const { factor, servings, setFactor, adjustServings } = useIngredientScaling(originalServings, onServingsChange);
+  const { factor, servings, setFactor, adjustServings } = useIngredientScaling(originalServings, { onFactorChange });
 
   return (
     <div>
