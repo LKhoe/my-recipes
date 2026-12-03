@@ -65,6 +65,8 @@ RUN chown nextjs:nodejs .next
 # https://nextjs.org/docs/advanced-features/output-file-tracing
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
+# The app's integrations for local-infra's Container Health page, next to package.json where it reads them
+COPY --chown=nextjs:nodejs localinfra.json ./
 
 # sharp's native pieces. Next's file tracing copies sharp's JS into the standalone node_modules
 # but misses the dlopen'd libvips .so, and a libvips that doesn't match the locked sharp fails at
