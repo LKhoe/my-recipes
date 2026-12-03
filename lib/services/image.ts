@@ -1,6 +1,7 @@
 import sharp from "sharp";
 import heicConvert from "heic-convert";
 import { ALLOWED_MIME_TYPES, MAX_UPLOAD_BYTES } from "@/lib/image-constants";
+import { ImageValidationError } from "@/lib/errors";
 
 const MAX_DIMENSION = 1600;
 // Sized for a recipe card at 2x DPR (cards are ≤ ~400 CSS px wide). Was 400 until the cards
@@ -8,7 +9,7 @@ const MAX_DIMENSION = 1600;
 // them into the bucket. Keep in sync with that script.
 const THUMBNAIL_DIMENSION = 800;
 
-export class ImageValidationError extends Error {}
+export { ImageValidationError };
 
 /** Validates an upload and renders the stored webp + its thumbnail. No storage involved. */
 export async function processImage(buffer: Buffer, mimeType: string): Promise<{ full: Buffer; thumb: Buffer }> {

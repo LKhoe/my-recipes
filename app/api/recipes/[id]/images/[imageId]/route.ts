@@ -1,21 +1,12 @@
-import { NextResponse } from "next/server";
-import { headers } from "next/headers";
-import { auth } from "@/lib/auth";
+import { HttpError, route } from "@/lib/api/route";
 import { photoStore } from "@/lib/services/photo-store";
+import { requireRecipe } from "@/lib/services/recipe-access";
 
-export async function DELETE(
-  _request: Request,
-  { params }: { params: Promise<{ id: string; imageId: string }> },
-) {
-  const session = await auth.api.getSession({ headers: await headers() });
-  if (!session?.user) {
-    return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
+// Any member may remove any recipe photo (recipe photos have no uploader).
+export const DELETE = route({}, async ({ user, params }) => {
+  const { id: recipeId } = await requireRecipe(user, params.id, "edit");
+  if (!(await photoStore.removeRecipePhoto(recipeId, params.imageId))) {
+    throw new HttpError(404, "Imagem não encontrada");
   }
-
-  const { id: recipeId, imageId } = await params;
-  if (!(await photoStore.removeRecipePhoto(recipeId, imageId))) {
-    return NextResponse.json({ error: "Imagem não encontrada" }, { status: 404 });
-  }
-
-  return NextResponse.json({ ok: true });
-}
+  return { ok: true };
+});

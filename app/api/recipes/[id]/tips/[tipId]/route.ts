@@ -1,22 +1,12 @@
-import { NextResponse } from "next/server";
-import { headers } from "next/headers";
-import { auth } from "@/lib/auth";
+import { HttpError, route } from "@/lib/api/route";
+import { requireRecipe } from "@/lib/services/recipe-access";
 import { deleteTip } from "@/lib/services/tip";
 
-export async function DELETE(
-  _request: Request,
-  { params }: { params: Promise<{ id: string; tipId: string }> },
-) {
-  const session = await auth.api.getSession({ headers: await headers() });
-  if (!session?.user) {
-    return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
+export const DELETE = route({}, async ({ user, params }) => {
+  await requireRecipe(user, params.id, "personal");
+  // Only the tip's author can delete it (deleteTip filters by user).
+  if (!(await deleteTip(params.tipId, user.id))) {
+    throw new HttpError(403, "Dica não encontrada, ou você não é quem a escreveu.");
   }
-
-  const { tipId } = await params;
-  const deleted = await deleteTip(tipId, session.user.id);
-  if (!deleted) {
-    return NextResponse.json({ error: "Dica não encontrada, ou você não é quem a escreveu." }, { status: 403 });
-  }
-
-  return NextResponse.json({ ok: true });
-}
+  return { ok: true };
+});

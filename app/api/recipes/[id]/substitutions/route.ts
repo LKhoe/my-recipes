@@ -1,27 +1,17 @@
-import { NextRequest, NextResponse } from "next/server";
-import { headers } from "next/headers";
+import { NextResponse } from "next/server";
 import { z } from "zod";
-import { auth } from "@/lib/auth";
+import { HttpError, route } from "@/lib/api/route";
 import { checkSubstitutionRateLimit } from "@/lib/rate-limit";
 import { LLMExtractionError, LLMLimitError } from "@/lib/services/llm";
+import { requireRecipe } from "@/lib/services/recipe-access";
 import { suggestSubstitutes } from "@/lib/services/substitution";
 
 const bodySchema = z.object({
   ingredientName: z.string().trim().min(1).max(200),
 });
 
-export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const session = await auth.api.getSession({ headers: await headers() });
-  if (!session?.user) {
-    return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
-  }
-
-  const parsed = bodySchema.safeParse(await request.json().catch(() => null));
-  if (!parsed.success) {
-    return NextResponse.json({ error: "ingredientName é obrigatório" }, { status: 400 });
-  }
-
-  const rateLimit = checkSubstitutionRateLimit(session.user.id);
+export const POST = route({ body: bodySchema, bodyError: "ingredientName é obrigatório" }, async ({ user, body, params }) => {
+  const rateLimit = checkSubstitutionRateLimit(user.id);
   if (!rateLimit.allowed) {
     return NextResponse.json(
       { error: "Muitos pedidos de substituição. Tente de novo daqui a pouco." },
@@ -29,20 +19,15 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     );
   }
 
-  const { id: recipeId } = await params;
+  const { id: recipeId } = await requireRecipe(user, params.id, "view");
   try {
-    const result = await suggestSubstitutes(recipeId, parsed.data.ingredientName);
-    if (!result) {
-      return NextResponse.json({ error: "Receita não encontrada." }, { status: 404 });
-    }
-    return NextResponse.json(result);
+    const result = await suggestSubstitutes(recipeId, body.ingredientName);
+    if (!result) throw new HttpError(404, "Receita não encontrada.");
+    return result;
   } catch (err) {
-    if (err instanceof LLMLimitError) {
-      return NextResponse.json({ error: `Não deu para buscar substitutos: ${err.message}` }, { status: 429 });
-    }
-    if (err instanceof LLMExtractionError) {
-      return NextResponse.json({ error: "A IA não respondeu agora. Tente de novo." }, { status: 502 });
-    }
+    // This feature words the AI's failures its own way (not the import's).
+    if (err instanceof LLMLimitError) throw new HttpError(429, `Não deu para buscar substitutos: ${err.message}`);
+    if (err instanceof LLMExtractionError) throw new HttpError(502, "A IA não respondeu agora. Tente de novo.");
     throw err;
   }
-}
+});

@@ -1,8 +1,7 @@
-import { NextRequest, NextResponse } from "next/server";
-import { headers } from "next/headers";
 import { z } from "zod";
-import { auth } from "@/lib/auth";
-import { moveMealPlanEntry, removeMealPlanEntry } from "@/lib/services/meal-plan";
+import { route } from "@/lib/api/route";
+import { getMealPlanEntryRecipeId, moveMealPlanEntry, removeMealPlanEntry } from "@/lib/services/meal-plan";
+import { requireRecipe } from "@/lib/services/recipe-access";
 import { mealSlotEnum } from "@/lib/db/schema";
 
 const bodySchema = z.object({
@@ -10,29 +9,19 @@ const bodySchema = z.object({
   slot: z.enum(mealSlotEnum.enumValues),
 });
 
-export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const session = await auth.api.getSession({ headers: await headers() });
-  if (!session?.user) {
-    return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
-  }
+export const PATCH = route(
+  { body: bodySchema, bodyError: "date e slot são obrigatórios" },
+  async ({ user, body, params }) => {
+    // A deleted recipe's entry can't be moved (404); a missing entry is a no-op, as before.
+    const recipeId = await getMealPlanEntryRecipeId(params.id);
+    if (recipeId) await requireRecipe(user, recipeId, "view");
 
-  const { id } = await params;
-  const parsed = bodySchema.safeParse(await request.json().catch(() => null));
-  if (!parsed.success) {
-    return NextResponse.json({ error: "date e slot são obrigatórios" }, { status: 400 });
-  }
+    await moveMealPlanEntry(params.id, body.date, body.slot);
+    return { ok: true };
+  },
+);
 
-  await moveMealPlanEntry(id, parsed.data.date, parsed.data.slot);
-  return NextResponse.json({ ok: true });
-}
-
-export async function DELETE(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const session = await auth.api.getSession({ headers: await headers() });
-  if (!session?.user) {
-    return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
-  }
-
-  const { id } = await params;
-  await removeMealPlanEntry(id);
-  return NextResponse.json({ ok: true });
-}
+export const DELETE = route({}, async ({ params }) => {
+  await removeMealPlanEntry(params.id);
+  return { ok: true };
+});

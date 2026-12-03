@@ -1,7 +1,7 @@
-import { NextRequest, NextResponse } from "next/server";
-import { headers } from "next/headers";
+import { NextResponse } from "next/server";
 import { z } from "zod";
-import { auth } from "@/lib/auth";
+import { HttpError, route } from "@/lib/api/route";
+import { requireRecipe } from "@/lib/services/recipe-access";
 import { addTip, listTips } from "@/lib/services/tip";
 
 const bodySchema = z.object({
@@ -9,34 +9,17 @@ const bodySchema = z.object({
   stepIndex: z.number().int().min(0).nullable().optional(),
 });
 
-export async function GET(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const session = await auth.api.getSession({ headers: await headers() });
-  if (!session?.user) {
-    return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
-  }
+export const GET = route({}, async ({ user, params }) => {
+  await requireRecipe(user, params.id, "view");
+  return listTips(params.id);
+});
 
-  const { id: recipeId } = await params;
-  const tips = await listTips(recipeId);
-  return NextResponse.json(tips);
-}
-
-export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const session = await auth.api.getSession({ headers: await headers() });
-  if (!session?.user) {
-    return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
-  }
-
-  const { id: recipeId } = await params;
-  const parsed = bodySchema.safeParse(await request.json().catch(() => null));
-  if (!parsed.success) {
-    return NextResponse.json({ error: "A dica é obrigatória." }, { status: 400 });
-  }
-
+export const POST = route({ body: bodySchema, bodyError: "A dica é obrigatória." }, async ({ user, body, params }) => {
+  const { id: recipeId } = await requireRecipe(user, params.id, "personal");
   try {
-    const created = await addTip(recipeId, session.user.id, parsed.data.body, parsed.data.stepIndex ?? null);
+    const created = await addTip(recipeId, user.id, body.body, body.stepIndex ?? null);
     return NextResponse.json(created, { status: 201 });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Falha ao salvar a dica.";
-    return NextResponse.json({ error: message }, { status: 400 });
+    throw new HttpError(400, err instanceof Error ? err.message : "Falha ao salvar a dica.");
   }
-}
+});

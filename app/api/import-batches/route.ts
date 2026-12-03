@@ -1,7 +1,6 @@
-import { NextRequest, NextResponse } from "next/server";
-import { headers } from "next/headers";
+import { NextResponse } from "next/server";
 import { z } from "zod";
-import { auth } from "@/lib/auth";
+import { route } from "@/lib/api/route";
 import { DEFAULT_LLM_TIER, LLM_TIERS } from "@/lib/llm-tiers";
 import {
   createImportBatch,
@@ -29,29 +28,13 @@ const bodySchema = z.object({
  * The progress popup's data: the user's open batches with each video's status, and when the queue
  * resumes if it's paused because YouTube blocked the captions.
  */
-export async function GET() {
-  const session = await auth.api.getSession({ headers: await headers() });
-  if (!session?.user) {
-    return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
-  }
-  return NextResponse.json({
-    batches: await listImportBatches(session.user.id),
-    pausedUntil: await getImportQueuePause(),
-  });
-}
+export const GET = route({}, async ({ user }) => ({
+  batches: await listImportBatches(user.id),
+  pausedUntil: await getImportQueuePause(),
+}));
 
 /** Queues the videos picked from a playlist; the server imports them one by one. */
-export async function POST(request: NextRequest) {
-  const session = await auth.api.getSession({ headers: await headers() });
-  if (!session?.user) {
-    return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
-  }
-
-  const parsed = bodySchema.safeParse(await request.json().catch(() => null));
-  if (!parsed.success) {
-    return NextResponse.json({ error: "Escolha ao menos um vídeo para importar." }, { status: 400 });
-  }
-
-  const batch = await createImportBatch(session.user.id, parsed.data);
-  return NextResponse.json(batch, { status: 201 });
-}
+export const POST = route(
+  { body: bodySchema, bodyError: "Escolha ao menos um vídeo para importar." },
+  async ({ user, body }) => NextResponse.json(await createImportBatch(user.id, body), { status: 201 }),
+);

@@ -1,63 +1,33 @@
-import { NextRequest, NextResponse } from "next/server";
-import { headers } from "next/headers";
-import { auth } from "@/lib/auth";
+import { HttpError, route } from "@/lib/api/route";
 import { getRecipeById, softDeleteRecipe, updateRecipe } from "@/lib/services/recipe";
+import { RECIPE_NOT_FOUND_MESSAGE, requireRecipe } from "@/lib/services/recipe-access";
 import { updateRecipeSchema } from "@/lib/validation";
 
-export async function GET(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const session = await auth.api.getSession({ headers: await headers() });
-  if (!session?.user) {
-    return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
-  }
+export const GET = route({}, async ({ params }) => {
+  // getRecipeById already skips deleted recipes; the detail is the answer, so no second lookup.
+  const recipeDetail = await getRecipeById(params.id);
+  if (!recipeDetail) throw new HttpError(404, RECIPE_NOT_FOUND_MESSAGE);
+  return recipeDetail;
+});
 
-  const { id } = await params;
-  const recipeDetail = await getRecipeById(id);
-  if (!recipeDetail) {
-    return NextResponse.json({ error: "Receita não encontrada" }, { status: 404 });
-  }
+export const PATCH = route(
+  { body: updateRecipeSchema, bodyError: "Dados da receita inválidos." },
+  async ({ user, body, params }) => {
+    const { markReviewed, ...input } = body;
+    // Any member can edit a recipe, but only its author can sign off on an imported one.
+    await requireRecipe(user, params.id, markReviewed ? "authorOnly" : "edit", {
+      forbiddenMessage: "Só quem enviou a receita pode marcá-la como revisada.",
+    });
+    await updateRecipe(params.id, input, { markReviewed });
+    return { ok: true };
+  },
+);
 
-  return NextResponse.json(recipeDetail);
-}
-
-export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const session = await auth.api.getSession({ headers: await headers() });
-  if (!session?.user) {
-    return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
-  }
-
-  const { id } = await params;
-
-  const existing = await getRecipeById(id);
-  if (!existing) {
-    return NextResponse.json({ error: "Receita não encontrada" }, { status: 404 });
-  }
-
-  const parsed = updateRecipeSchema.safeParse(await request.json().catch(() => null));
-  if (!parsed.success) {
-    return NextResponse.json({ error: "Dados da receita inválidos." }, { status: 400 });
-  }
-
-  const { markReviewed, ...input } = parsed.data;
-  // Any member can edit a recipe, but only its author can sign off on an imported one.
-  if (markReviewed && existing.authorId !== session.user.id) {
-    return NextResponse.json({ error: "Só quem enviou a receita pode marcá-la como revisada." }, { status: 403 });
-  }
-
-  await updateRecipe(id, input, { markReviewed });
-  return NextResponse.json({ ok: true });
-}
-
-export async function DELETE(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const session = await auth.api.getSession({ headers: await headers() });
-  if (!session?.user) {
-    return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
-  }
-
-  const { id } = await params;
-  const deleted = await softDeleteRecipe(id, session.user.id);
-  if (!deleted) {
-    return NextResponse.json({ error: "Receita não encontrada, ou você não é o autor dela." }, { status: 403 });
-  }
-
-  return NextResponse.json({ ok: true });
-}
+export const DELETE = route({}, async ({ user, params }) => {
+  await requireRecipe(user, params.id, "authorOnly", {
+    forbiddenMessage: "Receita não encontrada, ou você não é o autor dela.",
+  });
+  // Still false if the recipe was deleted in between.
+  if (!(await softDeleteRecipe(params.id, user.id))) throw new HttpError(404, RECIPE_NOT_FOUND_MESSAGE);
+  return { ok: true };
+});

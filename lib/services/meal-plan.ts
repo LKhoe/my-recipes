@@ -49,3 +49,13 @@ export async function moveMealPlanEntry(id: string, date: string, slot: MealSlot
 export async function removeMealPlanEntry(id: string): Promise<void> {
   await db.delete(mealPlanEntry).where(eq(mealPlanEntry.id, id));
 }
+
+/** The recipe a plan entry points to; null when there's no such entry. */
+export async function getMealPlanEntryRecipeId(id: string): Promise<string | null> {
+  const [row] = await db
+    .select({ recipeId: mealPlanEntry.recipeId })
+    .from(mealPlanEntry)
+    .where(eq(mealPlanEntry.id, id))
+    .limit(1);
+  return row?.recipeId ?? null;
+}

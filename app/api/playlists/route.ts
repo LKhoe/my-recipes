@@ -1,34 +1,20 @@
-import { NextRequest, NextResponse } from "next/server";
-import { headers } from "next/headers";
+import { NextResponse } from "next/server";
 import { z } from "zod";
-import { auth } from "@/lib/auth";
+import { HttpError, route } from "@/lib/api/route";
 import { addPlaylist } from "@/lib/services/playlist";
-import { YouTubePlaylistError } from "@/lib/services/youtube";
 import { parseYouTubePlaylistId } from "@/lib/youtube-utils";
 
+const NOT_A_PLAYLIST = "Esse link não é de uma playlist do YouTube.";
 const bodySchema = z.object({ url: z.string().max(2000) });
 
 /** Registers a YouTube playlist (by its link) and stores its videos. */
-export async function POST(request: NextRequest) {
-  const session = await auth.api.getSession({ headers: await headers() });
-  if (!session?.user) {
-    return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
-  }
+export const POST = route(
+  { body: bodySchema, bodyError: NOT_A_PLAYLIST, errorMessage: "Não foi possível cadastrar a playlist." },
+  async ({ user, body }) => {
+    const playlistId = parseYouTubePlaylistId(body.url.trim());
+    if (!playlistId) throw new HttpError(400, NOT_A_PLAYLIST);
 
-  const parsed = bodySchema.safeParse(await request.json().catch(() => null));
-  const playlistId = parsed.success ? parseYouTubePlaylistId(parsed.data.url.trim()) : null;
-  if (!playlistId) {
-    return NextResponse.json({ error: "Esse link não é de uma playlist do YouTube." }, { status: 400 });
-  }
-
-  try {
-    const result = await addPlaylist(session.user.id, playlistId);
+    const result = await addPlaylist(user.id, playlistId);
     return NextResponse.json(result, { status: result.existed ? 200 : 201 });
-  } catch (err) {
-    if (err instanceof YouTubePlaylistError) {
-      return NextResponse.json({ error: err.message }, { status: 422 });
-    }
-    console.error("Saving playlist failed:", err);
-    return NextResponse.json({ error: "Não foi possível cadastrar a playlist." }, { status: 500 });
-  }
-}
+  },
+);
