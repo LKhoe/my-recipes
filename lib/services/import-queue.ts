@@ -12,7 +12,6 @@
 import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { importBatch, importBatchItem, importQueueState, recipe } from "@/lib/db/schema";
-import { ALLOWED_EXTERNAL_IMAGE_HOSTS } from "@/lib/image-constants";
 import type { LLMTier } from "@/lib/llm-tiers";
 import { recipeInputSchema } from "@/lib/validation";
 import { cleanVideoTitle, parseYouTubeVideoId, youTubeWatchUrl } from "@/lib/youtube-utils";
@@ -20,7 +19,7 @@ import { PageFetchError } from "@/lib/services/html-fetch";
 import { importRecipeFromUrl } from "@/lib/services/import";
 import { LLMExtractionError, LLMLimitError } from "@/lib/services/llm";
 import { createRecipe } from "@/lib/services/recipe";
-import { attachImageFromUrl } from "@/lib/services/recipe-image";
+import { photoStore } from "@/lib/services/photo-store";
 import { CaptionsBlockedError } from "@/lib/services/youtube";
 import type { RecipeDraft, RecipeInput } from "@/types";
 
@@ -324,14 +323,6 @@ export function draftToRecipeInput(draft: RecipeDraft, videoTitle: string): Reci
   };
 }
 
-function isExternalImage(url: string): boolean {
-  try {
-    return ALLOWED_EXTERNAL_IMAGE_HOSTS.includes(new URL(url).hostname);
-  } catch {
-    return false;
-  }
-}
-
 /** Creates a recipe from the video, pending its author's review. */
 async function importNewRecipe(item: ClaimedItem, draft: RecipeDraft) {
   if (!draft.recipeFound) {
@@ -354,7 +345,7 @@ async function importNewRecipe(item: ClaimedItem, draft: RecipeDraft) {
   // Imported recipes wait for their author's review (see ReviewPendingNotice).
   const { id: recipeId } = await createRecipe(item.userId, parsed.data, { reviewPending: true });
   if (draft.imageUrl) {
-    await attachImageFromUrl(recipeId, draft.imageUrl, { external: isExternalImage(draft.imageUrl) }).catch((err) =>
+    await photoStore.addRecipePhoto(recipeId, { url: draft.imageUrl }).catch((err) =>
       console.warn(`[import-queue] ${item.videoId}: photo not attached:`, (err as Error).message),
     );
   }

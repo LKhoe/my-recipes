@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { headers } from "next/headers";
 import { auth } from "@/lib/auth";
-import { deleteCookPhoto } from "@/lib/services/cook-photo";
+import { photoStore } from "@/lib/services/photo-store";
 
 export async function DELETE(
   _request: Request,
@@ -13,7 +13,7 @@ export async function DELETE(
   }
 
   const { photoId } = await params;
-  const deleted = await deleteCookPhoto(photoId, session.user.id);
+  const deleted = await photoStore.removeCookPhoto(photoId, session.user.id);
   if (!deleted) {
     return NextResponse.json({ error: "Foto não encontrada, ou você não é quem a enviou." }, { status: 403 });
   }

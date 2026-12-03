@@ -1,10 +1,7 @@
 import { NextResponse } from "next/server";
 import { headers } from "next/headers";
-import { and, eq } from "drizzle-orm";
 import { auth } from "@/lib/auth";
-import { db } from "@/lib/db";
-import { recipeImage } from "@/lib/db/schema";
-import { deleteImageFiles } from "@/lib/services/image";
+import { photoStore } from "@/lib/services/photo-store";
 
 export async function DELETE(
   _request: Request,
@@ -16,17 +13,9 @@ export async function DELETE(
   }
 
   const { id: recipeId, imageId } = await params;
-
-  const [deleted] = await db
-    .delete(recipeImage)
-    .where(and(eq(recipeImage.id, imageId), eq(recipeImage.recipeId, recipeId)))
-    .returning({ path: recipeImage.path });
-
-  if (!deleted) {
+  if (!(await photoStore.removeRecipePhoto(recipeId, imageId))) {
     return NextResponse.json({ error: "Imagem não encontrada" }, { status: 404 });
   }
-
-  await deleteImageFiles(deleted.path);
 
   return NextResponse.json({ ok: true });
 }

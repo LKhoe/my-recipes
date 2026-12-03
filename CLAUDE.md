@@ -32,8 +32,10 @@ npm run photos:upload      # push local photos to the S3 bucket
   interaction models in `skill-package/`.
 - `lib/auth.ts` — sign-up is invite-only: `POST /api/invite` sets a short-lived
   `pending_invite_code` cookie and the `user.create.before` hook is the real gate (see DECISIONS.md).
-- Photos live in the private S3 bucket `my-recipes`; `/api/uploads/...` streams them. Recipe photos
-  are public, cook photos need a signed-in user. The bucket is never exposed.
+- Photos live in the private S3 bucket `my-recipes`; `/api/uploads/...` streams them. The photo
+  store (`lib/services/photo-store.ts`) owns them: limits, bucket keys, visibility read from the key
+  (recipe photos public, cook photos need a signed-in user), files + rows, serving. Routes only call
+  it; `storage.ts` is its S3 adapter (in-memory one for tests). The bucket is never exposed.
 - LLM calls go through local-infra's gateway (`lib/services/llm.ts`, tiers in `lib/llm-tiers.ts`),
   never straight to a provider; handle `429`.
 - Container start runs `docker-entrypoint.sh`: wait for Postgres → migrate → seed → start.
