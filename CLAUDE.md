@@ -51,3 +51,6 @@ npm run photos:upload      # push local photos to the S3 bucket
   image). Never a bare `npm install <pkg>` in the Dockerfile.
 - The container runs read-only (`docker-compose.yml`): only the tmpfs mounts `/tmp` and
   `/app/.next/cache` are writable. Anything new that writes to disk at runtime has to use them (or S3).
+- **`localinfra.json`** lists the app's integrations (sign-in, Alexa skill, outside APIs) for local-infra's
+  Container Health page; the Dockerfile copies it next to `package.json`. Update it when the app gains or
+  drops one. Format and rules: `../local-infra/localinfra-health/src/manifest.mjs`.

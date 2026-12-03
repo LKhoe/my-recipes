@@ -1,0 +1,58 @@
+{
+  "integrations": [
+    {
+      "name": "Google sign-in",
+      "icon": "google",
+      "color": "google",
+      "tags": [
+        "Sign-in"
+      ],
+      "env": [
+        "GOOGLE_CLIENT_ID",
+        "GOOGLE_CLIENT_SECRET"
+      ],
+      "callback": "/api/auth/callback/google",
+      "guide": "google"
+    },
+    {
+      "name": "Alexa · Minhas Receitas",
+      "icon": "alexa",
+      "color": "alexa",
+      "tags": [
+        "Alexa",
+        "Echo Show"
+      ],
+      "what": "Pick a recipe by voice or touch, ingredients on screen, substitutes, then step by step with device timers. Same step as the web cook mode.",
+      "env": [
+        "ALEXA_SKILL_ID"
+      ],
+      "guide": "alexa"
+    },
+    {
+      "name": "YouTube",
+      "icon": "youtube",
+      "color": "youtube",
+      "tags": [
+        "Import"
+      ],
+      "what": "Recipe import from videos (transcripts need no key) and saved playlists; the key reads descriptions and lists playlists.",
+      "env": [
+        "YOUTUBE_API_KEY"
+      ],
+      "link": {
+        "url": "https://console.cloud.google.com/apis/library/youtube.googleapis.com",
+        "label": "YouTube Data API"
+      }
+    }
+  ],
+  "alexa": {
+    "skill": "Minhas Receitas",
+    "locales": "Portuguese (BR)",
+    "path": "/api/alexa/skill",
+    "files": "skill-package/ (at the repo root)",
+    "permissions": "Timers.",
+    "screen": "A start screen with a search box, up to ten matches to pick by voice or touch, the ingredients, then step by step.",
+    "voice": "Silenciar on any screen turns the voice off until Ativar voz: answers then only appear on screen.",
+    "after": "Allow Timers once: in the Alexa app (Suas skills → Desenvolvedor) or by voice when the Echo asks."
+  }
+}
