@@ -1448,3 +1448,34 @@ From photos of the skill on the Echo Show 15, which is wall-mounted in portrait 
   pages, `create-invite` and sharp all work, and `docker diff` shows only `/app/.next/cache`
   created. Nothing else writes to disk: photos go to S3, `pg_dump` streams to memory, the
   `uploads/` folder is not used at runtime. tmpfs counts against the 768 MB memory limit.
+
+## 2026-12-03 — Kitchen session module
+
+- **One module owns the shared kitchen** (`lib/services/kitchen-session.ts`, GLOSSARY.md "Kitchen
+  session"): `currentKitchen()`, `sendToKitchen(recipeId, factor)`, `goToStep(recipeId, target)`,
+  `setKitchenFactor(recipeId, factor)` and `quantityOf(kitchen, name)`. The Alexa skill and web
+  cook mode are thin adapters over it. Before, the row was projected twice with drifting rules (the
+  skill clamped the step and matched ingredients ignoring accents; the token endpoints did neither).
+  `quantityOf` takes the session the caller already read instead of reading it again. The Echo's
+  mute flag stays in the same row but outside the session (`lib/services/alexa-mute.ts`).
+- **Removed `GET /api/alexa/active-recipe`, `GET /api/alexa/quantity` and `POST /api/alexa/step`.**
+  Reverses "the token API stays for other clients" (2026-10-21): no client ever called them (the
+  skill runs in-process), and they were the second projection. `POST /api/alexa/shopping-list`,
+  `ALEXA_API_TOKEN` and `lib/services/alexa-auth.ts` stay.
+- **One step operation, guarded by recipe id.** `goToStep(recipeId, "next" | "previous" | index)`
+  replaces `advanceKitchenStep` and `updateKitchenStep`. It always clamps to the recipe's steps
+  (also a stored index past the end, if the recipe lost steps) and applies only while `recipeId` is
+  still the active recipe, in one UPDATE. The skill passes the recipe it just read, so a "send to
+  kitchen" from a phone between the Echo's read and its move no longer advances the other recipe;
+  the skill then says the recipe changed and shows the new one's ingredients.
+- **The kitchen stores a scale factor, not servings.** Migration 0014 replaces `servings_override`
+  (integer) with `scale_factor` (numeric, default 1), converting existing rows as override ÷ recipe
+  servings (1 when either is missing). Servings are derived for display (recipe servings × factor,
+  rounded), like `hooks/use-ingredient-scaling.ts`, so a ×2 on a recipe without servings now reaches
+  the kitchen too. `sendToKitchen` refuses a missing or soft-deleted recipe (404) and a factor ≤ 0
+  (400); the routes cap the factor at 1000.
+- **Web cook mode follows the kitchen** while its recipe is the active one: it opens at the
+  kitchen's step and factor, and pushes step changes (`PATCH /api/kitchen/step`) and factor changes
+  (new `PATCH /api/kitchen/scale`) with the same "only if still active" guard. When the kitchen
+  answers `applied: false` (another recipe was sent), the tab stops pushing. Visitors and
+  non-active recipes scale locally as before.

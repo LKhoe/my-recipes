@@ -57,7 +57,7 @@ redirect URI: `<BETTER_AUTH_URL>/api/auth/callback/google`). Google is the only 
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | yes | Google sign-in, the only way in |
 | `LLM_BASE_URL` / `LLM_API_KEY` | no (Phase 1+) | LLM import fallback, through local-infra's LLM gateway (`provision-app.sh ... --llm`) |
 | `YOUTUBE_API_KEY` | no (Phase 1+) | YouTube description fetch and playlist listing (playlist import needs it); transcripts need no key |
-| `ALEXA_API_TOKEN` | no (Phase 4+) | Shared-secret bearer token for `/api/alexa/*` |
+| `ALEXA_API_TOKEN` | no (Phase 4+) | Shared-secret bearer token for `/api/alexa/shopping-list` |
 | `ALEXA_SKILL_ID` | no | The Alexa skill's id; `/api/alexa/skill` refuses requests without it (see "Alexa skill") |
 
 ## Scripts
@@ -168,15 +168,13 @@ production every request must carry Amazon's signature.
 
 ## Alexa API surface (§9.1)
 
-Hooks-only in v1 — no skill is built or published, just a thin, token-authenticated JSON surface
-so a future skill can be added without schema/API churn:
+The skill runs in-process (`POST /api/alexa/skill`) over the kitchen session
+(`lib/services/kitchen-session.ts`). Besides it, one token-authenticated JSON endpoint remains:
 
-- `GET /api/alexa/active-recipe` — active recipe, scaled ingredients, current step
-- `POST /api/alexa/step` — `{ "action": "next" | "previous" | "jump", "index"? }`
-- `GET /api/alexa/quantity?ingredient=farinha` — scaled quantity for one ingredient
 - `POST /api/alexa/shopping-list` — `{ "name", "quantity"?, "unit"? }`, adds to the most
   recently generated shopping list across the circle
 
-All four require `Authorization: Bearer <ALEXA_API_TOKEN>`. There's no per-device pairing yet
+It requires `Authorization: Bearer <ALEXA_API_TOKEN>`. There's no per-device pairing yet
 (that's §9.2, future work) — every request uses the same shared secret, which is an acceptable
-simplification for a private single-household app. See `DECISIONS.md` for the reasoning.
+simplification for a private single-household app. The active-recipe, quantity and step endpoints
+were removed on 2026-12-03; see `DECISIONS.md` for the reasoning.

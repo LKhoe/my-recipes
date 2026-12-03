@@ -583,7 +583,9 @@ export const kitchenState = pgTable(
     activeRecipeId: text("active_recipe_id").references(() => recipe.id, {
       onDelete: "set null",
     }),
-    servingsOverride: integer("servings_override"),
+    // Multiplier for the recipe's quantities (×2 also for recipes without servings); the
+    // servings shown are derived from it (lib/services/kitchen-session.ts).
+    scaleFactor: numeric("scale_factor", { mode: "number" }).notNull().default(1),
     currentStepIndex: integer("current_step_index").notNull().default(0),
     // The Echo's "Silenciar" button: the skill answers on screen only. Kept here, not in the
     // Alexa session, so it holds the next time the skill is opened.

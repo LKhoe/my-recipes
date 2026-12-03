@@ -9,11 +9,12 @@ import { cn } from "@/lib/utils";
 
 export function SendToKitchenButton({
   recipeId,
-  servings,
+  factor,
   isActive,
 }: {
   recipeId: string;
-  servings: number | null;
+  /** The scale on screen: servings-based or a ×2 on a recipe without servings. */
+  factor: number;
   isActive: boolean;
 }) {
   const router = useRouter();
@@ -25,7 +26,7 @@ export function SendToKitchenButton({
     const res = await fetch("/api/kitchen/send", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ recipeId, servingsOverride: servings }),
+      body: JSON.stringify({ recipeId, factor }),
     });
     setLoading(false);
 

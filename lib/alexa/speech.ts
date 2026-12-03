@@ -1,5 +1,6 @@
 // What the Echo says, in pt-BR. Pure functions: the skill handlers (lib/alexa/skill.ts) build
 // every sentence from here, so wording can be tested without a request envelope.
+import type { QuantityAnswer } from "@/lib/services/kitchen-session";
 
 /** Text going into SSML (<speak>…</speak>) must not carry markup characters. */
 export function ssmlEscape(text: string): string {
@@ -157,6 +158,19 @@ export function quantitySentence(name: string, quantity: number | null, unit: st
   }
   const verb = quantity !== null && quantity > 1 ? "são" : "é";
   return `De ${name}, ${verb} ${amount}${note ? `, ${note}` : ""}.`;
+}
+
+/**
+ * quantityOf's answer: "De manteiga ou margarina, são 100 gramas." An option with its own amount
+ * follows the main one: "De manteiga, são 100 gramas, ou 90 gramas de óleo."
+ */
+export function quantityAnswerSpeech(answer: QuantityAnswer): string {
+  const main = quantitySentence(answer.name, answer.quantity, answer.unit, answer.note);
+  const others = answer.others.map((o) => {
+    const amount = amountForSpeech(o.quantity, o.unit) ?? o.note;
+    return amount ? `${amount} de ${o.name}` : o.name;
+  });
+  return others.length === 0 ? main : `${main.replace(/\.$/, "")}, ou ${others.join(", ou ")}.`;
 }
 
 /** "40 minutos", "1 hora", "1 hora e 30 minutos" */

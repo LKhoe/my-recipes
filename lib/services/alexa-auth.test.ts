@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { isAuthorizedAlexaRequest } from "./alexa-auth";
 
 function requestWithAuth(header?: string): NextRequest {
-  return new NextRequest("http://localhost/api/alexa/active-recipe", {
+  return new NextRequest("http://localhost/api/alexa/shopping-list", {
     headers: header ? { authorization: header } : {},
   });
 }

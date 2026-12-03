@@ -15,9 +15,16 @@ export const QUICK_SCALE_FACTORS = [1, 1.5, 2, 3];
  */
 export function useIngredientScaling(
   originalServings: number | null,
-  onChange?: (servings: number | null) => void,
+  {
+    initialFactor = 1,
+    onFactorChange,
+  }: {
+    /** Where to start, e.g. the kitchen's factor when cooking the active recipe. */
+    initialFactor?: number;
+    onFactorChange?: (factor: number) => void;
+  } = {},
 ) {
-  const [factor, setFactorState] = useState(1);
+  const [factor, setFactorState] = useState(initialFactor > 0 ? initialFactor : 1);
 
   // Rounded for display only — ingredient quantities themselves scale by the exact factor.
   const servings = originalServings ? Math.round(originalServings * factor) : null;
@@ -25,7 +32,7 @@ export function useIngredientScaling(
   function setFactor(next: number) {
     if (next <= 0) return;
     setFactorState(next);
-    onChange?.(originalServings ? Math.round(originalServings * next) : null);
+    onFactorChange?.(next);
   }
 
   function adjustServings(delta: number) {

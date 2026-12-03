@@ -1,21 +1,26 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RequestEnvelope, ResponseEnvelope } from "ask-sdk-model";
-import type { ActiveKitchenRecipe } from "@/lib/services/kitchen";
+import type { KitchenSession } from "@/lib/services/kitchen-session";
 import type { RecipeNameMatch } from "@/lib/services/recipe";
 import type { SubstitutionResult } from "@/lib/services/substitution";
 import type { RecipeDetail } from "@/types";
 
+// The skill's only view of the kitchen: the session interface (quantityOf is pure, so it's real)
+// and the mute flag.
 const kitchen = vi.hoisted(() => ({
-  getActiveKitchenRecipe: vi.fn(),
+  currentKitchen: vi.fn(),
   sendToKitchen: vi.fn(),
-  advanceKitchenStep: vi.fn(),
-  getAlexaMuted: vi.fn(),
-  setAlexaMuted: vi.fn(),
+  goToStep: vi.fn(),
 }));
+const mute = vi.hoisted(() => ({ getAlexaMuted: vi.fn(), setAlexaMuted: vi.fn() }));
 const recipes = vi.hoisted(() => ({ searchRecipesByTitle: vi.fn() }));
 const substitution = vi.hoisted(() => ({ suggestSubstitutes: vi.fn() }));
 
-vi.mock("@/lib/services/kitchen", () => kitchen);
+vi.mock("@/lib/services/kitchen-session", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/services/kitchen-session")>()),
+  ...kitchen,
+}));
+vi.mock("@/lib/services/alexa-mute", () => mute);
 vi.mock("@/lib/services/recipe", () => recipes);
 vi.mock("@/lib/services/substitution", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/services/substitution")>()),
@@ -56,7 +61,7 @@ const cheesecake: RecipeDetail = {
   updatedAt: "2026-10-01T00:00:00.000Z",
 };
 
-function inKitchen(currentStepIndex = 0, factor = 1): ActiveKitchenRecipe {
+function inKitchen(currentStepIndex = 0, factor = 1): KitchenSession {
   return { recipe: cheesecake, servings: 8 * factor, factor, currentStepIndex };
 }
 
@@ -142,8 +147,8 @@ beforeEach(() => {
   vi.resetAllMocks();
   fetchMock.mockResolvedValue(new Response("{}", { status: 200 }));
   vi.stubGlobal("fetch", fetchMock);
-  kitchen.sendToKitchen.mockResolvedValue(undefined);
-  kitchen.getAlexaMuted.mockResolvedValue(false);
+  kitchen.sendToKitchen.mockResolvedValue("sent");
+  mute.getAlexaMuted.mockResolvedValue(false);
 });
 
 afterEach(() => {
@@ -180,11 +185,11 @@ describe("choosing a recipe by name", () => {
 
   it("starts the only match on the ingredients screen, keeping the session without opening the mic", async () => {
     recipes.searchRecipesByTitle.mockResolvedValue([match("r1", "Cheesecake")]);
-    kitchen.getActiveKitchenRecipe.mockResolvedValue(inKitchen());
+    kitchen.currentKitchen.mockResolvedValue(inKitchen());
 
     const res = await send(intent("StartRecipeIntent", { recipeName: "cheesecake" }));
 
-    expect(kitchen.sendToKitchen).toHaveBeenCalledWith("r1", null);
+    expect(kitchen.sendToKitchen).toHaveBeenCalledWith("r1", 1);
     expect(screenToken(res)).toBe("ingredients");
     expect(speech(res)).toContain("Aqui estão os ingredientes de Cheesecake");
     expect(res.response.shouldEndSession).toBeUndefined();
@@ -201,7 +206,7 @@ describe("choosing a recipe by name", () => {
 
   it("shows the ingredient sections with their 'or' options on one line", async () => {
     recipes.searchRecipesByTitle.mockResolvedValue([match("r1", "Cheesecake")]);
-    kitchen.getActiveKitchenRecipe.mockResolvedValue(inKitchen());
+    kitchen.currentKitchen.mockResolvedValue(inKitchen());
 
     const res = await send(intent("StartRecipeIntent", { recipeName: "cheesecake" }));
 
@@ -226,20 +231,20 @@ describe("choosing a recipe by name", () => {
     expect(listed.response.shouldEndSession).toBe(false);
     expect(kitchen.sendToKitchen).not.toHaveBeenCalled();
 
-    kitchen.getActiveKitchenRecipe.mockResolvedValue(inKitchen());
+    kitchen.currentKitchen.mockResolvedValue(inKitchen());
     await send(intent("SelectRecipeIntent", { ordinal: { value: "segunda", id: "2" } }), listed.sessionAttributes);
-    expect(kitchen.sendToKitchen).toHaveBeenCalledWith("r2", null);
+    expect(kitchen.sendToKitchen).toHaveBeenCalledWith("r2", 1);
   });
 
   it("picks by touch and by 'a última'", async () => {
     const attributes = { phase: "choosing", candidates: [{ id: "r1", title: "A" }, { id: "r2", title: "B" }, { id: "r3", title: "C" }] };
-    kitchen.getActiveKitchenRecipe.mockResolvedValue(inKitchen());
+    kitchen.currentKitchen.mockResolvedValue(inKitchen());
 
     await send({ type: "Alexa.Presentation.APL.UserEvent", arguments: ["select", 1] }, attributes);
-    expect(kitchen.sendToKitchen).toHaveBeenLastCalledWith("r1", null);
+    expect(kitchen.sendToKitchen).toHaveBeenLastCalledWith("r1", 1);
 
     await send(intent("SelectRecipeIntent", { ordinal: { value: "última", id: "-1" } }), attributes);
-    expect(kitchen.sendToKitchen).toHaveBeenLastCalledWith("r3", null);
+    expect(kitchen.sendToKitchen).toHaveBeenLastCalledWith("r3", 1);
   });
 
   it("asks again for a number out of range", async () => {
@@ -251,9 +256,9 @@ describe("choosing a recipe by name", () => {
 
   it("starts an exact title right away even with other matches", async () => {
     recipes.searchRecipesByTitle.mockResolvedValue([match("r1", "Cheesecake"), match("r2", "Cheesecake de frutas vermelhas")]);
-    kitchen.getActiveKitchenRecipe.mockResolvedValue(inKitchen());
+    kitchen.currentKitchen.mockResolvedValue(inKitchen());
     const res = await send(intent("StartRecipeIntent", { recipeName: "cheesecake" }));
-    expect(kitchen.sendToKitchen).toHaveBeenCalledWith("r1", null);
+    expect(kitchen.sendToKitchen).toHaveBeenCalledWith("r1", 1);
     expect(screenToken(res)).toBe("ingredients");
   });
 });
@@ -264,9 +269,9 @@ describe("fuzzy matches", () => {
       match("r1", "Bolo de cenoura", true, 0.9),
       match("r2", "Bolo de chocolate", true, 0.5),
     ]);
-    kitchen.getActiveKitchenRecipe.mockResolvedValue(inKitchen());
+    kitchen.currentKitchen.mockResolvedValue(inKitchen());
     const res = await send(intent("StartRecipeIntent", { recipeName: "bolo de cenora" }));
-    expect(kitchen.sendToKitchen).toHaveBeenCalledWith("r1", null);
+    expect(kitchen.sendToKitchen).toHaveBeenCalledWith("r1", 1);
     expect(screenToken(res)).toBe("ingredients");
   });
 
@@ -287,21 +292,21 @@ describe("fuzzy matches", () => {
 
 describe("cooking", () => {
   it("goes from the ingredients to the kitchen's current step without skipping it", async () => {
-    kitchen.getActiveKitchenRecipe.mockResolvedValue(inKitchen(0));
+    kitchen.currentKitchen.mockResolvedValue(inKitchen(0));
     const res = await send(intent("AMAZON.NextIntent"), { phase: "ingredients" });
-    expect(kitchen.advanceKitchenStep).not.toHaveBeenCalled();
+    expect(kitchen.goToStep).not.toHaveBeenCalled();
     expect(speech(res)).toBe("Passo 1. Triture os biscoitos com a manteiga.");
     expect(screenToken(res)).toBe("step");
     expect(res.sessionAttributes).toEqual({ phase: "steps" });
   });
 
   it("advances and mentions the timer on a step with a duration", async () => {
-    kitchen.getActiveKitchenRecipe.mockResolvedValue(inKitchen(0));
-    kitchen.advanceKitchenStep.mockResolvedValue({ currentStepIndex: 1, totalSteps: 3, currentStepText: "" });
+    kitchen.currentKitchen.mockResolvedValue(inKitchen(0));
+    kitchen.goToStep.mockResolvedValue({ currentStepIndex: 1, totalSteps: 3 });
 
     const res = await send(intent("AMAZON.NextIntent"), { phase: "steps" });
 
-    expect(kitchen.advanceKitchenStep).toHaveBeenCalledWith("next");
+    expect(kitchen.goToStep).toHaveBeenCalledWith("r1", "next");
     expect(speech(res)).toBe('Passo 2. Asse a base por 40 minutos. Esse passo leva 40 minutos. Diga "marcar timer" quando quiser.');
     expect(screenData(res)).toMatchObject({ stepNumber: 2, totalSteps: 3 });
     expect(screenData(res).steps).toEqual([
@@ -311,35 +316,64 @@ describe("cooking", () => {
   });
 
   it("treats a fresh session with a recipe in the kitchen as cooking it", async () => {
-    kitchen.getActiveKitchenRecipe.mockResolvedValue(inKitchen(0));
-    kitchen.advanceKitchenStep.mockResolvedValue({ currentStepIndex: 1, totalSteps: 3, currentStepText: "" });
+    kitchen.currentKitchen.mockResolvedValue(inKitchen(0));
+    kitchen.goToStep.mockResolvedValue({ currentStepIndex: 1, totalSteps: 3 });
     await send(intent("AMAZON.NextIntent"));
-    expect(kitchen.advanceKitchenStep).toHaveBeenCalledWith("next");
+    expect(kitchen.goToStep).toHaveBeenCalledWith("r1", "next");
+  });
+
+  it("moves only the recipe it read: when another was sent meanwhile, it starts on that one", async () => {
+    const brigadeiro: RecipeDetail = { ...cheesecake, id: "r2", title: "Brigadeiro" };
+    kitchen.currentKitchen
+      .mockResolvedValueOnce(inKitchen(0))
+      .mockResolvedValue({ recipe: brigadeiro, factor: 1, servings: 8, currentStepIndex: 0 });
+    kitchen.goToStep.mockResolvedValue(null);
+
+    const res = await send(intent("AMAZON.NextIntent"), { phase: "steps" });
+
+    expect(kitchen.goToStep).toHaveBeenCalledWith("r1", "next");
+    expect(speech(res)).toContain("A receita na cozinha mudou.");
+    expect(screenToken(res)).toBe("ingredients");
+    expect(res.sessionAttributes).toEqual({ phase: "ingredients" });
+  });
+
+  it("goes back a step on the recipe it read", async () => {
+    kitchen.currentKitchen.mockResolvedValue(inKitchen(2));
+    kitchen.goToStep.mockResolvedValue({ currentStepIndex: 1, totalSteps: 3 });
+    const res = await send(intent("AMAZON.PreviousIntent"), { phase: "steps" });
+    expect(kitchen.goToStep).toHaveBeenCalledWith("r1", "previous");
+    expect(speech(res)).toContain("Passo 2.");
   });
 
   it("finishes after the last step", async () => {
-    kitchen.getActiveKitchenRecipe.mockResolvedValue(inKitchen(2));
+    kitchen.currentKitchen.mockResolvedValue(inKitchen(2));
     const res = await send(intent("AMAZON.NextIntent"), { phase: "steps" });
-    expect(kitchen.advanceKitchenStep).not.toHaveBeenCalled();
+    expect(kitchen.goToStep).not.toHaveBeenCalled();
     expect(speech(res)).toBe("Pronto, Cheesecake está concluída. Bom apetite!");
     expect(screenToken(res)).toBe("done");
   });
 
   it("goes back to the ingredients from the first step", async () => {
-    kitchen.getActiveKitchenRecipe.mockResolvedValue(inKitchen(0));
+    kitchen.currentKitchen.mockResolvedValue(inKitchen(0));
     const res = await send(intent("AMAZON.PreviousIntent"), { phase: "steps" });
     expect(screenToken(res)).toBe("ingredients");
     expect(res.sessionAttributes).toEqual({ phase: "ingredients" });
   });
 
   it("answers a quantity scaled to the kitchen's servings", async () => {
-    kitchen.getActiveKitchenRecipe.mockResolvedValue(inKitchen(0, 1.5));
+    kitchen.currentKitchen.mockResolvedValue(inKitchen(0, 1.5));
     const res = await send(intent("QuantityIntent", { ingredient: "cream cheese" }), { phase: "steps" });
     expect(speech(res)).toBe("De cream cheese, são 600 gramas.");
   });
 
+  it("answers the recipe's 'or' option with the ingredient it replaces, ignoring accents", async () => {
+    kitchen.currentKitchen.mockResolvedValue(inKitchen(0, 1.5));
+    const res = await send(intent("QuantityIntent", { ingredient: "margarína" }), { phase: "steps" });
+    expect(speech(res)).toBe("De manteiga ou margarina, são 150 gramas, derretida.");
+  });
+
   it("offers to resume on launch", async () => {
-    kitchen.getActiveKitchenRecipe.mockResolvedValue(inKitchen(2));
+    kitchen.currentKitchen.mockResolvedValue(inKitchen(2));
     const res = await send({ type: "LaunchRequest" });
     expect(speech(res)).toContain("Você estava no passo 3 de Cheesecake.");
     expect(res.sessionAttributes).toEqual({ phase: "resume" });
@@ -348,10 +382,10 @@ describe("cooking", () => {
   });
 
   it("continues from the 'Continuar' button and shows the ingredients from theirs", async () => {
-    kitchen.getActiveKitchenRecipe.mockResolvedValue(inKitchen(2));
+    kitchen.currentKitchen.mockResolvedValue(inKitchen(2));
     const resumed = await send({ type: "Alexa.Presentation.APL.UserEvent", arguments: ["continue"] }, { phase: "resume" });
     expect(screenToken(resumed)).toBe("step");
-    expect(kitchen.advanceKitchenStep).not.toHaveBeenCalled();
+    expect(kitchen.goToStep).not.toHaveBeenCalled();
 
     const shown = await send({ type: "Alexa.Presentation.APL.UserEvent", arguments: ["ingredients"] }, { phase: "steps" });
     expect(screenToken(shown)).toBe("ingredients");
@@ -359,7 +393,7 @@ describe("cooking", () => {
   });
 
   it("sends no screen to a device without one", async () => {
-    kitchen.getActiveKitchenRecipe.mockResolvedValue(inKitchen(0));
+    kitchen.currentKitchen.mockResolvedValue(inKitchen(0));
     const res = await send(intent("AMAZON.RepeatIntent"), { phase: "steps" }, false);
     expect(speech(res)).toBe("Passo 1. Triture os biscoitos com a manteiga.");
     expect(screenToken(res)).toBeUndefined();
@@ -368,7 +402,7 @@ describe("cooking", () => {
 
 describe("timers", () => {
   it("creates a timer from the current step's duration", async () => {
-    kitchen.getActiveKitchenRecipe.mockResolvedValue(inKitchen(1));
+    kitchen.currentKitchen.mockResolvedValue(inKitchen(1));
     const res = await send(intent("TimerIntent"), { phase: "steps" });
 
     expect(fetchMock).toHaveBeenCalledOnce();
@@ -383,13 +417,13 @@ describe("timers", () => {
   });
 
   it("uses a spoken duration over the step's", async () => {
-    kitchen.getActiveKitchenRecipe.mockResolvedValue(inKitchen(0));
+    kitchen.currentKitchen.mockResolvedValue(inKitchen(0));
     await send(intent("TimerIntent", { duration: "PT10M" }), { phase: "steps" });
     expect(JSON.parse(fetchMock.mock.calls[0][1].body).duration).toBe("PT10M");
   });
 
   it("asks for a duration when the step has none", async () => {
-    kitchen.getActiveKitchenRecipe.mockResolvedValue(inKitchen(0));
+    kitchen.currentKitchen.mockResolvedValue(inKitchen(0));
     const res = await send(intent("TimerIntent"), { phase: "steps" });
     expect(fetchMock).not.toHaveBeenCalled();
     expect(speech(res)).toContain("Esse passo não tem um tempo definido.");
@@ -397,7 +431,7 @@ describe("timers", () => {
   });
 
   it("asks for the timers permission and creates the timer once it's granted", async () => {
-    kitchen.getActiveKitchenRecipe.mockResolvedValue(inKitchen(1));
+    kitchen.currentKitchen.mockResolvedValue(inKitchen(1));
     fetchMock.mockResolvedValueOnce(new Response("", { status: 401 }));
 
     const asked = await send(intent("TimerIntent"), { phase: "steps" });
@@ -449,7 +483,7 @@ describe("substitutes", () => {
   };
 
   it("says and shows the suggestions beside the current screen", async () => {
-    kitchen.getActiveKitchenRecipe.mockResolvedValue(inKitchen(0));
+    kitchen.currentKitchen.mockResolvedValue(inKitchen(0));
     substitution.suggestSubstitutes.mockResolvedValue(answer);
 
     const res = await send(intent("SubstituteIntent", { ingredient: "cream cheese" }), { phase: "ingredients" });
@@ -466,7 +500,7 @@ describe("substitutes", () => {
   });
 
   it("works from a touch on the ingredient", async () => {
-    kitchen.getActiveKitchenRecipe.mockResolvedValue(inKitchen(0));
+    kitchen.currentKitchen.mockResolvedValue(inKitchen(0));
     substitution.suggestSubstitutes.mockResolvedValue(answer);
     await send({ type: "Alexa.Presentation.APL.UserEvent", arguments: ["substitute", "cream cheese"] }, { phase: "ingredients" });
     expect(substitution.suggestSubstitutes).toHaveBeenCalledWith("r1", "cream cheese");
@@ -474,7 +508,7 @@ describe("substitutes", () => {
 
   it("answers in time when the model is slow, leaving the call running", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout"] });
-    kitchen.getActiveKitchenRecipe.mockResolvedValue(inKitchen(0));
+    kitchen.currentKitchen.mockResolvedValue(inKitchen(0));
     substitution.suggestSubstitutes.mockReturnValue(new Promise(() => {}));
 
     const pending = send(intent("SubstituteIntent", { ingredient: "cream cheese" }), { phase: "ingredients" });
@@ -485,7 +519,7 @@ describe("substitutes", () => {
   });
 
   it("says so when the model call fails", async () => {
-    kitchen.getActiveKitchenRecipe.mockResolvedValue(inKitchen(0));
+    kitchen.currentKitchen.mockResolvedValue(inKitchen(0));
     substitution.suggestSubstitutes.mockRejectedValue(new Error("gateway down"));
     const res = await send(intent("SubstituteIntent", { ingredient: "cream cheese" }), { phase: "ingredients" });
     expect(speech(res)).toContain("Não consegui consultar os substitutos agora");
@@ -493,11 +527,11 @@ describe("substitutes", () => {
 });
 
 describe("muted", () => {
-  beforeEach(() => kitchen.getAlexaMuted.mockResolvedValue(true));
+  beforeEach(() => mute.getAlexaMuted.mockResolvedValue(true));
 
   it("says nothing and marks the screen muted", async () => {
     recipes.searchRecipesByTitle.mockResolvedValue([match("r1", "Cheesecake")]);
-    kitchen.getActiveKitchenRecipe.mockResolvedValue(inKitchen());
+    kitchen.currentKitchen.mockResolvedValue(inKitchen());
     const res = await send(intent("StartRecipeIntent", { recipeName: "cheesecake" }));
     expect(res.response.outputSpeech).toBeUndefined();
     expect(screenToken(res)).toBe("ingredients");
@@ -505,7 +539,7 @@ describe("muted", () => {
   });
 
   it("shows on screen what would only have been heard", async () => {
-    kitchen.getActiveKitchenRecipe.mockResolvedValue(inKitchen(0));
+    kitchen.currentKitchen.mockResolvedValue(inKitchen(0));
     const res = await send(intent("QuantityIntent", { ingredient: "cream cheese" }), { phase: "steps" });
     expect(res.response.outputSpeech).toBeUndefined();
     expect(screenToken(res)).toBe("step");
@@ -529,16 +563,16 @@ describe("muted", () => {
 
 describe("mute button", () => {
   it("mutes and redraws the screen it's on, silently", async () => {
-    kitchen.getActiveKitchenRecipe.mockResolvedValue(inKitchen(0));
+    kitchen.currentKitchen.mockResolvedValue(inKitchen(0));
     const res = await send({ type: "Alexa.Presentation.APL.UserEvent", arguments: ["mute"] }, { phase: "ingredients" });
-    expect(kitchen.setAlexaMuted).toHaveBeenCalledWith(true);
+    expect(mute.setAlexaMuted).toHaveBeenCalledWith(true);
     expect(res.response.outputSpeech).toBeUndefined();
     expect(screenToken(res)).toBe("ingredients");
     expect(screenData(res).muted).toBe(true);
   });
 
   it("unmutes with a word, and keeps the options on screen while choosing", async () => {
-    kitchen.getAlexaMuted.mockResolvedValue(true);
+    mute.getAlexaMuted.mockResolvedValue(true);
     const attributes = {
       phase: "choosing",
       candidates: [
@@ -547,7 +581,7 @@ describe("mute button", () => {
       ],
     };
     const res = await send({ type: "Alexa.Presentation.APL.UserEvent", arguments: ["mute"] }, attributes);
-    expect(kitchen.setAlexaMuted).toHaveBeenCalledWith(false);
+    expect(mute.setAlexaMuted).toHaveBeenCalledWith(false);
     expect(speech(res)).toBe("Voz ativada.");
     expect(screenToken(res)).toBe("choose");
     expect(screenData(res).options).toMatchObject([
