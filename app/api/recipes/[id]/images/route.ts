@@ -1,54 +1,24 @@
-import { NextRequest, NextResponse } from "next/server";
-import { headers } from "next/headers";
-import { eq } from "drizzle-orm";
-import { auth } from "@/lib/auth";
-import { db } from "@/lib/db";
-import { recipe } from "@/lib/db/schema";
-import { ImageValidationError, photoStore } from "@/lib/services/photo-store";
+import { HttpError, route } from "@/lib/api/route";
+import { photoStore } from "@/lib/services/photo-store";
+import { requireRecipe } from "@/lib/services/recipe-access";
 
-export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const session = await auth.api.getSession({ headers: await headers() });
-  if (!session?.user) {
-    return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
+export const POST = route({ errorMessage: "Falha ao enviar a imagem." }, async ({ user, params, request }) => {
+  const { id: recipeId } = await requireRecipe(user, params.id, "edit");
+
+  if ((request.headers.get("content-type") ?? "").includes("application/json")) {
+    // Used right after an import (SPEC §4.6) to grab the source page/video's photo
+    // automatically, without a manual upload step. The store decides whether the URL is kept
+    // (YouTube's thumbnail CDN) or downloaded and re-hosted.
+    const { imageUrl } = await request.json();
+    if (typeof imageUrl !== "string") throw new HttpError(400, "imageUrl é obrigatório.");
+    return photoStore.addRecipePhoto(recipeId, { url: imageUrl });
   }
 
-  const { id: recipeId } = await params;
-
-  const [existingRecipe] = await db.select({ id: recipe.id }).from(recipe).where(eq(recipe.id, recipeId)).limit(1);
-  if (!existingRecipe) {
-    return NextResponse.json({ error: "Receita não encontrada" }, { status: 404 });
-  }
-
-  const contentType = request.headers.get("content-type") ?? "";
-
-  try {
-    if (contentType.includes("application/json")) {
-      // Used right after an import (SPEC §4.6) to grab the source page/video's photo
-      // automatically, without a manual upload step. The store decides whether the URL is kept
-      // (YouTube's thumbnail CDN) or downloaded and re-hosted.
-      const { imageUrl } = await request.json();
-      if (typeof imageUrl !== "string") {
-        return NextResponse.json({ error: "imageUrl é obrigatório." }, { status: 400 });
-      }
-      const created = await photoStore.addRecipePhoto(recipeId, { url: imageUrl });
-      return NextResponse.json(created);
-    }
-
-    const formData = await request.formData().catch(() => null);
-    const file = formData?.get("file");
-    if (!file || !(file instanceof File)) {
-      return NextResponse.json({ error: "Nenhum arquivo fornecido." }, { status: 400 });
-    }
-    const created = await photoStore.addRecipePhoto(recipeId, {
-      file: Buffer.from(await file.arrayBuffer()),
-      mimeType: file.type,
-    });
-    return NextResponse.json(created);
-  } catch (err) {
-    if (err instanceof ImageValidationError) {
-      return NextResponse.json({ error: err.message }, { status: 400 });
-    }
-    console.error("Image upload failed:", err);
-    return NextResponse.json({ error: "Falha ao enviar a imagem." }, { status: 500 });
-  }
-}
+  const formData = await request.formData().catch(() => null);
+  const file = formData?.get("file");
+  if (!file || !(file instanceof File)) throw new HttpError(400, "Nenhum arquivo fornecido.");
+  return photoStore.addRecipePhoto(recipeId, {
+    file: Buffer.from(await file.arrayBuffer()),
+    mimeType: file.type,
+  });
+});

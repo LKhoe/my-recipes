@@ -1,18 +1,18 @@
 import { NextResponse } from "next/server";
-import { headers } from "next/headers";
-import { auth } from "@/lib/auth";
+import { HttpError, route } from "@/lib/api/route";
 import { photoStore } from "@/lib/services/photo-store";
 
 // Photos live in a private S3 bucket; this route is the only way to reach them. Who may read which
 // key, the cache headers and the JPEG variant are the photo store's call (lib/services/photo-store.ts).
-export async function GET(request: Request, { params }: { params: Promise<{ path: string[] }> }) {
-  const { path } = await params;
+// Public: recipe photos are; the store asks `signedIn()` (a session lookup) only for members-only keys.
+export const GET = route({ auth: "public" }, async ({ params, request, signedIn }) => {
+  const path = params.path as unknown as string[]; // a catch-all segment: the one array param
   const result = await photoStore.read(path.join("/"), {
-    signedIn: async () => Boolean((await auth.api.getSession({ headers: await headers() }))?.user),
-    format: new URL(request.url).searchParams.get("format") === "jpeg" ? "jpeg" : undefined,
+    signedIn,
+    format: request.nextUrl.searchParams.get("format") === "jpeg" ? "jpeg" : undefined,
   });
-  if (result.status === "not_found") return NextResponse.json({ error: "Não encontrado" }, { status: 404 });
-  if (result.status === "unauthorized") return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
+  if (result.status === "not_found") throw new HttpError(404, "Não encontrado");
+  if (result.status === "unauthorized") throw new HttpError(401, "Não autorizado");
 
   return new NextResponse(result.body as BodyInit, {
     headers: {
@@ -21,4 +21,4 @@ export async function GET(request: Request, { params }: { params: Promise<{ path
       "Cache-Control": result.cacheControl,
     },
   });
-}
+});

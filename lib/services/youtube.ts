@@ -2,10 +2,11 @@ import { eq } from "drizzle-orm";
 import { Innertube, Log } from "youtubei.js";
 import { db } from "@/lib/db";
 import { videoTranscript } from "@/lib/db/schema";
+import { YouTubePlaylistError } from "@/lib/errors";
 
 export { parseYouTubeVideoId, isYouTubeUrl } from "@/lib/youtube-utils";
 
-export class YouTubePlaylistError extends Error {}
+export { YouTubePlaylistError };
 
 /**
  * YouTube answered the caption download with 429 and its "Sorry…" anti-bot page: the server's IP

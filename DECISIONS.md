@@ -1532,3 +1532,55 @@ a fake fetch.
 - **Not unified on purpose:** `draftToRecipeInput` (cleaning an unreviewed LLM/JSON-LD draft) and
   the "no steps → failed" rule stay in the import queue. A form save is a draft the user has
   already reviewed and may save without a method; a queued import has had no human look at it.
+
+## 2026-12-03 — Recipe access and the `route()` helper
+
+Every API route repeated the session check, the JSON body parse and its own error→status
+mapping, and "may this user act on this recipe" was answered five different ways (some routes
+not at all: a note, rating or tip on a deleted recipe was saved, and a missing recipe id ended in
+a foreign-key 500).
+
+- **Recipe access (`lib/services/recipe-access.ts`) is the one place that answers it.**
+  `requireRecipe(user, recipeId, level)` returns `{ id, authorId }` or throws `RecipeAccessError`
+  (`notFound` → 404, `forbidden` → 403). Four levels, the whole interface:
+  - `view`: any member (recipe, tips, cook photos, substitutions, planning it);
+  - `edit`: any member (fields, refill steps, adding **and removing** recipe photos: recipe photos
+    have no uploader, so any member may remove any of them);
+  - `authorOnly`: marking reviewed (PATCH `markReviewed` and `/review`) and deleting the recipe;
+  - `personal`: note, rating, tip, cook photo. Any member writes their own; deleting one stays
+    owner-only inside its service (`deleteTip`, `photoStore.removeCookPhoto` filter by user).
+- **A missing or soft-deleted recipe is a 404 at every level**, for every recipe-scoped action:
+  note/rating GET and PUT, tips, cook photos, recipe photos, review, delete, substitutions, meal
+  plan POST (the body's `recipeId`) and PATCH (the entry's recipe; a missing entry is still a
+  no-op `{ ok: true }`). Kitchen send keeps its own check in `sendToKitchen` (the Alexa skill
+  uses it too). The author-only 403 messages are unchanged; they're now only sent when the recipe
+  exists. `refill-steps` takes a list and already keeps only the author's own live video recipes
+  in `queueStepsRefill`, so it doesn't call recipe access.
+- **`route()` (`lib/api/route.ts`) builds every API handler:** `export const POST = route({ auth,
+  body, bodyError, errorMessage }, async ({ user, body, params, request, signedIn }) => ...)`.
+  - Auth: `member` (default; 401 `{ error: "Não autorizado" }`), `public` (invite POST, metrics,
+    health, uploads; `signedIn()` looks the session up only when asked, which is what the photo
+    store needs for members-only keys) and `alexaToken` (`/api/alexa/shopping-list`'s bearer token).
+    The session is read from `request.headers`, so the helper is testable without Next's request
+    context.
+  - Body: invalid JSON or a schema failure → 400 with the route's own message. Routes that read
+    the body after another check (import: after the rate limit; shopping-list item PATCH: after
+    the ownership check) call `readJson` themselves to keep that order; multipart uploads read
+    `formData` themselves.
+  - One error map: `HttpError(status, message)` (thrown by handlers), recipe access, image
+    validation 400, `PageFetchError` 422, `YouTubePlaylistError` 422, `LLMExtractionError` 502 as
+    the import words it (the limit error included); anything else → 500 with a generic or the
+    route's message, logged with the error only (never the request). Substitutions keeps its own
+    wording for the AI's failures (429 / 502). `ImageValidationError` and `YouTubePlaylistError`
+    moved to `lib/errors.ts` (re-exported where they were) so the map doesn't load sharp or
+    youtubei.js in every route.
+  - Handlers return data (→ JSON 200) or a `Response` (201, streams, headers).
+- **The guard test (`lib/api/route-guard.test.ts`) makes "every API route checks the session"
+  enforced**: it reads every `app/api/**/route.ts` and fails on an exported HTTP handler not
+  written `export const METHOD = route(...)`. Allowlist: `alexa/skill` (Amazon's signature) and
+  `auth/[...all]` (Better Auth).
+- **Behaviour changes, all on purpose:** the 404s above (were 200, 201, 403 or a 500);
+  unexpected errors in routes that had no catch now answer JSON `{ error }` instead of Next's
+  empty 500; `POST /api/invite` with a JSON `null` body is a 400 (was a 500). Recipe PATCH now
+  reads the body before the recipe lookup, so a request that is both malformed and for a missing
+  recipe gets 400 instead of 404.

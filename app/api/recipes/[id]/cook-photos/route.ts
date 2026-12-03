@@ -1,53 +1,24 @@
-import { NextRequest, NextResponse } from "next/server";
-import { headers } from "next/headers";
-import { eq } from "drizzle-orm";
-import { auth } from "@/lib/auth";
-import { db } from "@/lib/db";
-import { recipe } from "@/lib/db/schema";
+import { NextResponse } from "next/server";
+import { HttpError, route } from "@/lib/api/route";
 import { listCookPhotos } from "@/lib/services/cook-photo";
-import { ImageValidationError, photoStore } from "@/lib/services/photo-store";
+import { photoStore } from "@/lib/services/photo-store";
+import { requireRecipe } from "@/lib/services/recipe-access";
 
-export async function GET(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const session = await auth.api.getSession({ headers: await headers() });
-  if (!session?.user) {
-    return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
-  }
+export const GET = route({}, async ({ user, params }) => {
+  await requireRecipe(user, params.id, "view");
+  return listCookPhotos(params.id);
+});
 
-  const { id: recipeId } = await params;
-  const photos = await listCookPhotos(recipeId);
-  return NextResponse.json(photos);
-}
-
-export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const session = await auth.api.getSession({ headers: await headers() });
-  if (!session?.user) {
-    return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
-  }
-
-  const { id: recipeId } = await params;
-
-  const [existingRecipe] = await db.select({ id: recipe.id }).from(recipe).where(eq(recipe.id, recipeId)).limit(1);
-  if (!existingRecipe) {
-    return NextResponse.json({ error: "Receita não encontrada" }, { status: 404 });
-  }
+export const POST = route({ errorMessage: "Falha ao enviar a foto." }, async ({ user, params, request }) => {
+  const { id: recipeId } = await requireRecipe(user, params.id, "personal");
 
   const formData = await request.formData().catch(() => null);
   const file = formData?.get("file");
-  if (!file || !(file instanceof File)) {
-    return NextResponse.json({ error: "Nenhum arquivo fornecido." }, { status: 400 });
-  }
+  if (!file || !(file instanceof File)) throw new HttpError(400, "Nenhum arquivo fornecido.");
 
-  try {
-    const created = await photoStore.addCookPhoto(recipeId, session.user.id, {
-      file: Buffer.from(await file.arrayBuffer()),
-      mimeType: file.type,
-    });
-    return NextResponse.json(created, { status: 201 });
-  } catch (err) {
-    if (err instanceof ImageValidationError) {
-      return NextResponse.json({ error: err.message }, { status: 400 });
-    }
-    console.error("Cook photo upload failed:", err);
-    return NextResponse.json({ error: "Falha ao enviar a foto." }, { status: 500 });
-  }
-}
+  const created = await photoStore.addCookPhoto(recipeId, user.id, {
+    file: Buffer.from(await file.arrayBuffer()),
+    mimeType: file.type,
+  });
+  return NextResponse.json(created, { status: 201 });
+});

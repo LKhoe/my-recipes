@@ -1,22 +1,12 @@
-import { NextResponse } from "next/server";
-import { headers } from "next/headers";
-import { auth } from "@/lib/auth";
+import { HttpError, route } from "@/lib/api/route";
 import { photoStore } from "@/lib/services/photo-store";
+import { requireRecipe } from "@/lib/services/recipe-access";
 
-export async function DELETE(
-  _request: Request,
-  { params }: { params: Promise<{ id: string; photoId: string }> },
-) {
-  const session = await auth.api.getSession({ headers: await headers() });
-  if (!session?.user) {
-    return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
+export const DELETE = route({}, async ({ user, params }) => {
+  await requireRecipe(user, params.id, "personal");
+  // Only the photo's uploader can remove it (the store filters by user).
+  if (!(await photoStore.removeCookPhoto(params.photoId, user.id))) {
+    throw new HttpError(403, "Foto não encontrada, ou você não é quem a enviou.");
   }
-
-  const { photoId } = await params;
-  const deleted = await photoStore.removeCookPhoto(photoId, session.user.id);
-  if (!deleted) {
-    return NextResponse.json({ error: "Foto não encontrada, ou você não é quem a enviou." }, { status: 403 });
-  }
-
-  return NextResponse.json({ ok: true });
-}
+  return { ok: true };
+});

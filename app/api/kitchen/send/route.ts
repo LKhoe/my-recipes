@@ -1,7 +1,5 @@
-import { NextRequest, NextResponse } from "next/server";
-import { headers } from "next/headers";
 import { z } from "zod";
-import { auth } from "@/lib/auth";
+import { HttpError, route } from "@/lib/api/route";
 import { sendToKitchen } from "@/lib/services/kitchen-session";
 
 const bodySchema = z.object({
@@ -10,23 +8,10 @@ const bodySchema = z.object({
   factor: z.number().max(1000).default(1),
 });
 
-export async function POST(request: NextRequest) {
-  const session = await auth.api.getSession({ headers: await headers() });
-  if (!session?.user) {
-    return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
-  }
-
-  const parsed = bodySchema.safeParse(await request.json().catch(() => null));
-  if (!parsed.success) {
-    return NextResponse.json({ error: "recipeId é obrigatório" }, { status: 400 });
-  }
-
-  const result = await sendToKitchen(parsed.data.recipeId, parsed.data.factor);
-  if (result === "not-found") {
-    return NextResponse.json({ error: "Receita não encontrada" }, { status: 404 });
-  }
-  if (result === "invalid-factor") {
-    return NextResponse.json({ error: "O fator deve ser maior que zero" }, { status: 400 });
-  }
-  return NextResponse.json({ ok: true });
-}
+// sendToKitchen refuses a missing or deleted recipe itself (the Alexa skill calls it too).
+export const POST = route({ body: bodySchema, bodyError: "recipeId é obrigatório" }, async ({ body }) => {
+  const result = await sendToKitchen(body.recipeId, body.factor);
+  if (result === "not-found") throw new HttpError(404, "Receita não encontrada");
+  if (result === "invalid-factor") throw new HttpError(400, "O fator deve ser maior que zero");
+  return { ok: true };
+});

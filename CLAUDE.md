@@ -26,6 +26,11 @@ npm run photos:upload      # push local photos to the S3 bucket
 - No Redis, no volumes, no i18n.
 - `app/(app)/`, `app/(auth)/` — pages; `app/api/` — `recipes`, `import-batches`, `meal-plan`,
   `shopping-list`, `playlists`, `kitchen`, `youtube`, `uploads`, `invite`, `backup`, `alexa`, `health`.
+- Every API handler is `export const METHOD = route({ auth, body, bodyError }, handler)`
+  (`lib/api/route.ts`: session/token check, JSON body → 400, one error map; throw `HttpError` for
+  other answers). `lib/api/route-guard.test.ts` fails on any other export (allowlist: `alexa/skill`,
+  `auth/[...all]`). Recipe-scoped actions call `requireRecipe(user, id, level)`
+  (`lib/services/recipe-access.ts`) first: 404 for a missing/deleted recipe, 403 for `authorOnly`.
 - `lib/services/` — domain logic per area (recipe import/parsing, ingredients, shopping list,
   substitutions, storage/images, LLM, backup, Alexa auth). Pure parsers have `*.test.ts` beside them.
 - `lib/alexa/` — Alexa skill (`skill.ts`, `speech.ts`, `apl.ts`, `timers.ts`, `verify.ts`);

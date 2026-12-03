@@ -1,7 +1,5 @@
-import { NextRequest, NextResponse } from "next/server";
-import { headers } from "next/headers";
 import { z } from "zod";
-import { auth } from "@/lib/auth";
+import { HttpError, readJson, route } from "@/lib/api/route";
 import {
   removeShoppingListItem,
   setShoppingListItemChecked,
@@ -15,46 +13,26 @@ const bodySchema = z.object({
   unit: z.string().nullable().optional(),
 });
 
-export async function PATCH(request: NextRequest, { params }: { params: Promise<{ itemId: string }> }) {
-  const session = await auth.api.getSession({ headers: await headers() });
-  if (!session?.user) {
-    return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
-  }
-
-  const { itemId } = await params;
-  if (!(await userOwnsShoppingListItem(session.user.id, itemId))) {
-    return NextResponse.json({ error: "Não encontrado" }, { status: 404 });
-  }
-
-  const parsed = bodySchema.safeParse(await request.json().catch(() => null));
-  if (!parsed.success) {
-    return NextResponse.json({ error: "Corpo da requisição inválido" }, { status: 400 });
-  }
-
-  if (parsed.data.checked !== undefined) {
-    await setShoppingListItemChecked(itemId, parsed.data.checked);
-  }
-  if (parsed.data.quantity !== undefined || parsed.data.unit !== undefined) {
-    await updateShoppingListItem(itemId, {
-      quantity: parsed.data.quantity ?? null,
-      unit: parsed.data.unit ?? null,
-    });
-  }
-
-  return NextResponse.json({ ok: true });
+async function requireOwnItem(userId: string, itemId: string) {
+  if (!(await userOwnsShoppingListItem(userId, itemId))) throw new HttpError(404, "Não encontrado");
 }
 
-export async function DELETE(_request: NextRequest, { params }: { params: Promise<{ itemId: string }> }) {
-  const session = await auth.api.getSession({ headers: await headers() });
-  if (!session?.user) {
-    return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
-  }
+export const PATCH = route({}, async ({ user, params, request }) => {
+  await requireOwnItem(user.id, params.itemId);
+  // Read after the ownership check, as before.
+  const body = await readJson(request, bodySchema, "Corpo da requisição inválido");
 
-  const { itemId } = await params;
-  if (!(await userOwnsShoppingListItem(session.user.id, itemId))) {
-    return NextResponse.json({ error: "Não encontrado" }, { status: 404 });
+  if (body.checked !== undefined) {
+    await setShoppingListItemChecked(params.itemId, body.checked);
   }
+  if (body.quantity !== undefined || body.unit !== undefined) {
+    await updateShoppingListItem(params.itemId, { quantity: body.quantity ?? null, unit: body.unit ?? null });
+  }
+  return { ok: true };
+});
 
-  await removeShoppingListItem(itemId);
-  return NextResponse.json({ ok: true });
-}
+export const DELETE = route({}, async ({ user, params }) => {
+  await requireOwnItem(user.id, params.itemId);
+  await removeShoppingListItem(params.itemId);
+  return { ok: true };
+});
