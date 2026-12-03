@@ -3,7 +3,7 @@ import { Readable } from "stream";
 import type { ReadableStream as NodeWebReadableStream } from "stream/web";
 import { createGzip } from "zlib";
 import tar from "tar-stream";
-import { getObjectStream, listObjects } from "@/lib/services/storage";
+import { s3Storage } from "@/lib/services/storage";
 
 // SPEC §4.9: `pg_dump -Fc` piped, together with every photo in the bucket, into one tar.gz. Tar
 // entries need a known size up front, which a live process's stdout doesn't have — so the dump
@@ -119,8 +119,8 @@ export function createBackupStream(): NodeJS.ReadableStream {
       await writeEntry(pack, { name: "db.dump", size: dump.length }, dump);
 
       // Kept under `uploads/` so an archive restores the same way it did when photos were on disk.
-      for await (const object of listObjects()) {
-        const stored = await getObjectStream(object.key);
+      for await (const object of s3Storage.list()) {
+        const stored = await s3Storage.get(object.key);
         if (!stored) continue; // deleted between the listing and now
         const source = Readable.fromWeb(stored.body as NodeWebReadableStream);
         await streamEntry(pack, { name: `uploads/${object.key}`, size: object.size }, source);

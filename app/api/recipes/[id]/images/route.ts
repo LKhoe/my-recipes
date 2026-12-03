@@ -4,9 +4,7 @@ import { eq } from "drizzle-orm";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { recipe } from "@/lib/db/schema";
-import { ImageValidationError } from "@/lib/services/image";
-import { attachImageFromUrl, countRecipeImages, storeUploadedImage } from "@/lib/services/recipe-image";
-import { MAX_PHOTOS_PER_RECIPE } from "@/lib/image-constants";
+import { ImageValidationError, photoStore } from "@/lib/services/photo-store";
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await auth.api.getSession({ headers: await headers() });
@@ -26,21 +24,14 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   try {
     if (contentType.includes("application/json")) {
       // Used right after an import (SPEC §4.6) to grab the source page/video's photo
-      // automatically, without a manual upload step.
-      const { imageUrl, external } = await request.json();
+      // automatically, without a manual upload step. The store decides whether the URL is kept
+      // (YouTube's thumbnail CDN) or downloaded and re-hosted.
+      const { imageUrl } = await request.json();
       if (typeof imageUrl !== "string") {
         return NextResponse.json({ error: "imageUrl é obrigatório." }, { status: 400 });
       }
-      const created = await attachImageFromUrl(recipeId, imageUrl, { external: Boolean(external) });
+      const created = await photoStore.addRecipePhoto(recipeId, { url: imageUrl });
       return NextResponse.json(created);
-    }
-
-    const count = await countRecipeImages(recipeId);
-    if (count >= MAX_PHOTOS_PER_RECIPE) {
-      return NextResponse.json(
-        { error: `Uma receita pode ter no máximo ${MAX_PHOTOS_PER_RECIPE} fotos.` },
-        { status: 400 },
-      );
     }
 
     const formData = await request.formData().catch(() => null);
@@ -48,7 +39,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (!file || !(file instanceof File)) {
       return NextResponse.json({ error: "Nenhum arquivo fornecido." }, { status: 400 });
     }
-    const created = await storeUploadedImage(recipeId, Buffer.from(await file.arrayBuffer()), file.type, count);
+    const created = await photoStore.addRecipePhoto(recipeId, {
+      file: Buffer.from(await file.arrayBuffer()),
+      mimeType: file.type,
+    });
     return NextResponse.json(created);
   } catch (err) {
     if (err instanceof ImageValidationError) {

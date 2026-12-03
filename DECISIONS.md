@@ -1479,3 +1479,34 @@ From photos of the skill on the Echo Show 15, which is wall-mounted in portrait 
   (new `PATCH /api/kitchen/scale`) with the same "only if still active" guard. When the kitchen
   answers `applied: false` (another recipe was sent), the tab stops pushing. Visitors and
   non-active recipes scale locally as before.
+
+## 2026-12-03 — Photo store
+
+Recipe photos and cook photos now go through one module, `lib/services/photo-store.ts`
+(`photoStore`): it is the only code that builds bucket keys, decides who may read a key, enforces
+the limits, and writes or removes files and rows. Routes (`/api/recipes/[id]/images`,
+`/api/recipes/[id]/cook-photos`, `/api/uploads`) only call it. Built by `createPhotoStore({ storage,
+fetchRemoteImage })` with two seams: storage (`s3Storage` in production, `createMemoryStorage()` in
+tests) and the remote image fetch (`safeFetch` in production, a fake in tests).
+
+- **Visibility stays in the key.** `visibilityOf(key)`: `recipes/{id}/{file}` (a recipe's own
+  photos and their thumbs) is public; anything deeper (`recipes/{id}/cooked/…`) is members only.
+  No DB lookup when serving; Cache-Control unchanged (Review 2026-11 O4). `?format=jpeg` still
+  converts public keys only; on a members-only key it is ignored and the WebP is served.
+- **No more `external` flag.** `POST /api/recipes/[id]/images` takes `{ imageUrl }` only. The store
+  decides by host: an `https` URL on `ALLOWED_EXTERNAL_IMAGE_HOSTS` (`i.ytimg.com`) is stored as the
+  URL; any other http(s) URL is downloaded through `safeFetch` (same headers, 15 s timeout and
+  10 MB cap as before) and re-hosted; anything else is refused. The host list moved from
+  `lib/image-constants.ts` (client-shared) into the store: the client no longer reads it.
+  `RecipeForm` and the import queue no longer compute "external".
+- **Limits in one place.** `MAX_PHOTOS_PER_RECIPE` (6, SPEC §4) recipe photos per recipe and the
+  same number of cook photos per member per recipe are checked only in the store; the images route
+  no longer counts. Count-then-insert is not atomic: two uploads at the same moment can pass the
+  check together and go one over. Accepted (a small circle, a soft limit).
+- **A soft-deleted recipe's photos stay** in the bucket and keep being served at their URLs (public
+  ones included). Soft deletion hides the recipe, not its files; they're removed only when a photo
+  is removed. Not a bug: later reviews shouldn't re-flag it. Whether a recipe exists or is deleted
+  is checked by the routes (recipe access), not by the store.
+- `lib/services/recipe-image.ts` is gone; `cook-photo.ts` keeps only the gallery listing (a DB
+  read); `image.ts` keeps `processImage`. `backup.ts` and `/api/health` still use `storage.ts`
+  directly.

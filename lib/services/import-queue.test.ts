@@ -8,7 +8,7 @@ vi.hoisted(() => {
 });
 
 vi.mock("./import", () => ({ importRecipeFromUrl: vi.fn() }));
-vi.mock("./recipe-image", () => ({ attachImageFromUrl: vi.fn() }));
+vi.mock("./photo-store", () => ({ photoStore: { addRecipePhoto: vi.fn() } }));
 
 import { db } from "@/lib/db";
 import { importBatchItem, importQueueState, user } from "@/lib/db/schema";
@@ -16,7 +16,7 @@ import type { RecipeDraft } from "@/types";
 import { importRecipeFromUrl } from "./import";
 import { LLMExtractionError, LLMLimitError } from "./llm";
 import { CaptionsBlockedError } from "./youtube";
-import { attachImageFromUrl } from "./recipe-image";
+import { photoStore } from "./photo-store";
 import { createRecipe, getRecipeById } from "./recipe";
 import {
   cancelImportBatch,
@@ -58,7 +58,7 @@ describe("playlist import queue", () => {
   beforeEach(async () => {
     vi.resetAllMocks();
     await db.delete(importQueueState);
-    vi.mocked(attachImageFromUrl).mockResolvedValue({ id: "img", path: "p", order: 0 });
+    vi.mocked(photoStore.addRecipePhoto).mockResolvedValue({ id: "img", path: "p", order: 0 });
     vi.spyOn(console, "warn").mockImplementation(() => {});
     // Leftovers from another run would be picked up first.
     await db
@@ -105,7 +105,7 @@ describe("playlist import queue", () => {
     const recipe = await getRecipeById(batch.items[0].recipeId!);
     expect(recipe).toMatchObject({ title: "Bolo de fubá", reviewPending: true, authorId: userId });
     expect(recipe!.steps).toEqual([{ text: "Misture tudo." }]);
-    expect(attachImageFromUrl).toHaveBeenCalledWith(recipe!.id, draft.imageUrl, { external: true });
+    expect(photoStore.addRecipePhoto).toHaveBeenCalledWith(recipe!.id, { url: draft.imageUrl });
   });
 
   it("stops the rest of the batch when the AI limit is reached, and retries it on request", async () => {

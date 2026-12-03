@@ -4,8 +4,8 @@ import { eq } from "drizzle-orm";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { recipe } from "@/lib/db/schema";
-import { addCookPhoto, listCookPhotos } from "@/lib/services/cook-photo";
-import { ImageValidationError } from "@/lib/services/image";
+import { listCookPhotos } from "@/lib/services/cook-photo";
+import { ImageValidationError, photoStore } from "@/lib/services/photo-store";
 
 export async function GET(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await auth.api.getSession({ headers: await headers() });
@@ -38,8 +38,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   }
 
   try {
-    const buffer = Buffer.from(await file.arrayBuffer());
-    const created = await addCookPhoto(recipeId, session.user.id, buffer, file.type);
+    const created = await photoStore.addCookPhoto(recipeId, session.user.id, {
+      file: Buffer.from(await file.arrayBuffer()),
+      mimeType: file.type,
+    });
     return NextResponse.json(created, { status: 201 });
   } catch (err) {
     if (err instanceof ImageValidationError) {

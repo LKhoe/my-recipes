@@ -1,10 +1,6 @@
-import { randomUUID } from "crypto";
-import path from "path";
 import sharp from "sharp";
 import heicConvert from "heic-convert";
 import { ALLOWED_MIME_TYPES, MAX_UPLOAD_BYTES } from "@/lib/image-constants";
-import { isExternalImageUrl, thumbnailPath } from "@/lib/image-url";
-import { deleteObjects, putObject } from "@/lib/services/storage";
 
 const MAX_DIMENSION = 1600;
 // Sized for a recipe card at 2x DPR (cards are ≤ ~400 CSS px wide). Was 400 until the cards
@@ -55,33 +51,4 @@ export async function processImage(buffer: Buffer, mimeType: string): Promise<{ 
   ]);
 
   return { full, thumb };
-}
-
-/**
- * @param relativeDir Key prefix in the photo bucket, e.g. `recipes/{recipeId}` for a recipe's
- *   own cover photos or `recipes/{recipeId}/cooked` for a circle member's "I made this" photo —
- *   kept in a distinct prefix so the two collections don't mix.
- */
-export async function processAndStoreImage(
-  relativeDir: string,
-  buffer: Buffer,
-  mimeType: string,
-): Promise<{ path: string }> {
-  const { full, thumb } = await processImage(buffer, mimeType);
-
-  const relativePath = path.posix.join(relativeDir, `${randomUUID()}.webp`);
-  await Promise.all([
-    putObject(relativePath, full, "image/webp"),
-    putObject(thumbnailPath(relativePath), thumb, "image/webp"),
-  ]);
-
-  return { path: relativePath };
-}
-
-export async function deleteImageFiles(relativePath: string): Promise<void> {
-  // A YouTube-thumbnail image (see processAndStoreImage's callers) stores the remote URL
-  // directly rather than an object of ours — nothing to remove.
-  if (isExternalImageUrl(relativePath)) return;
-
-  await deleteObjects([relativePath, thumbnailPath(relativePath)]);
 }

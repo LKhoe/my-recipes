@@ -12,7 +12,6 @@ import { CategoryPicker } from "@/components/recipes/CategoryPicker";
 import { TagsInput } from "@/components/recipes/TagsInput";
 import { ImageManager, type UploadedImage } from "@/components/recipes/ImageManager";
 import { CheckCircle2 } from "lucide-react";
-import { ALLOWED_EXTERNAL_IMAGE_HOSTS } from "@/lib/image-constants";
 import type { RecipeIngredientInput, RecipeStep } from "@/types";
 
 export type RecipeFormValues = {
@@ -42,14 +41,6 @@ export const EMPTY_RECIPE_FORM_VALUES: RecipeFormValues = {
   sourceUrl: null,
   videoUrl: null,
 };
-
-function isYouTubeThumbnail(url: string): boolean {
-  try {
-    return ALLOWED_EXTERNAL_IMAGE_HOSTS.includes(new URL(url).hostname);
-  } catch {
-    return false;
-  }
-}
 
 async function uploadPendingFiles(recipeId: string, files: File[]) {
   for (const file of files) {
@@ -142,13 +133,12 @@ export function RecipeForm({
         }
         const created = await res.json();
         if (remoteImageUrl) {
-          // The import's photo goes first, so it's the cover. A YouTube thumbnail is stored as its
-          // own URL rather than downloaded (see DECISIONS.md "Fix: YouTube import uses the video
-          // thumbnail URL directly"); a webpage's photo is re-hosted.
+          // The import's photo goes first, so it's the cover. The server decides whether it is
+          // kept as a URL (YouTube's thumbnail CDN) or re-hosted (lib/services/photo-store.ts).
           await fetch(`/api/recipes/${created.id}/images`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ imageUrl: remoteImageUrl, external: isYouTubeThumbnail(remoteImageUrl) }),
+            body: JSON.stringify({ imageUrl: remoteImageUrl }),
           }).catch(() => {});
         }
         if (pendingFiles.length > 0) await uploadPendingFiles(created.id, pendingFiles);
