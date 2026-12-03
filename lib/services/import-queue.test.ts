@@ -160,6 +160,18 @@ describe("playlist import queue", () => {
     expect(batch.items[0].error).toMatch(/modo de preparo/);
   });
 
+  it("keeps the recipe when its cover can't be attached, and logs it", async () => {
+    vi.mocked(importRecipeFromUrl).mockResolvedValueOnce(draft);
+    vi.mocked(photoStore.addRecipePhoto).mockRejectedValueOnce(new Error("fetch failed"));
+    const { id: batchId } = await createImportBatch(userId, { title: null, tier: "simple", videos: [video(10)] });
+
+    await drain();
+    const [batch] = (await listImportBatches(userId)).filter((b) => b.id === batchId);
+    expect(batch.items[0].status).toBe("done");
+    expect(await getRecipeById(batch.items[0].recipeId!)).toMatchObject({ title: "Bolo de fubá", images: [] });
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining("aaaaaaaaaa10: photo not attached"));
+  });
+
   it("fills in the method of the user's own video recipes that have none, without touching the rest", async () => {
     const base = { description: null, servings: null, prepTime: null, cookTime: null, categoryIds: [], tags: [] };
     const fromVideo = (n: number) => ({ sourceUrl: `https://www.youtube.com/watch?v=bbbbbbbbbb${n}`, videoUrl: `https://www.youtube.com/watch?v=bbbbbbbbbb${n}` });

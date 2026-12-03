@@ -12,6 +12,7 @@ import { CategoryPicker } from "@/components/recipes/CategoryPicker";
 import { TagsInput } from "@/components/recipes/TagsInput";
 import { ImageManager, type UploadedImage } from "@/components/recipes/ImageManager";
 import { CheckCircle2 } from "lucide-react";
+import { toast } from "sonner";
 import type { RecipeIngredientInput, RecipeStep } from "@/types";
 
 export type RecipeFormValues = {
@@ -41,6 +42,11 @@ export const EMPTY_RECIPE_FORM_VALUES: RecipeFormValues = {
   sourceUrl: null,
   videoUrl: null,
 };
+
+/** Mirrors `createRecipeSchema.coverUrl` (lib/validation.ts): http(s), at most 2048 characters. */
+function isSendableCoverUrl(url: string): boolean {
+  return url.length <= 2048 && /^https?:\/\//i.test(url);
+}
 
 async function uploadPendingFiles(recipeId: string, files: File[]) {
   for (const file of files) {
@@ -122,24 +128,25 @@ export function RecipeForm({
 
     try {
       if (mode === "create") {
+        // The import's photo is attached by the server as photo 0, so it's the cover; it decides
+        // whether it is kept as a URL or re-hosted (lib/services/photo-store.ts). One the server
+        // would refuse outright isn't sent, so it can't block saving the recipe.
+        const coverUrl = remoteImageUrl && isSendableCoverUrl(remoteImageUrl) ? remoteImageUrl : null;
         const res = await fetch("/api/recipes", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ...payload, reviewPending: imported && !markReviewed }),
+          body: JSON.stringify({ ...payload, reviewPending: imported && !markReviewed, coverUrl }),
         });
         if (!res.ok) {
           const body = await res.json().catch(() => null);
           throw new Error(body?.error ?? "Não foi possível salvar a receita.");
         }
-        const created = await res.json();
-        if (remoteImageUrl) {
-          // The import's photo goes first, so it's the cover. The server decides whether it is
-          // kept as a URL (YouTube's thumbnail CDN) or re-hosted (lib/services/photo-store.ts).
-          await fetch(`/api/recipes/${created.id}/images`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ imageUrl: remoteImageUrl }),
-          }).catch(() => {});
+        const created: { id: string; coverAttached: boolean } = await res.json();
+        if (remoteImageUrl && (!coverUrl || !created.coverAttached)) {
+          // The root layout's Toaster survives the navigation below, so it shows on the recipe page.
+          toast.warning("Não foi possível anexar a foto da fonte", {
+            description: "Você pode adicionar uma foto editando a receita.",
+          });
         }
         if (pendingFiles.length > 0) await uploadPendingFiles(created.id, pendingFiles);
         router.push(`/recipes/${created.id}`);

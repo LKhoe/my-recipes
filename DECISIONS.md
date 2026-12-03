@@ -1510,3 +1510,25 @@ tests) and the remote image fetch (`safeFetch` in production, a fake in tests).
 - `lib/services/recipe-image.ts` is gone; `cook-photo.ts` keeps only the gallery listing (a DB
   read); `image.ts` keeps `processImage`. `backup.ts` and `/api/health` still use `storage.ts`
   directly.
+
+## 2026-12-03 — Recipe cover attached server-side
+
+Creating a recipe and attaching its cover photo was done twice: `RecipeForm` made a second
+`POST /api/recipes/{id}/images` after the create (and dropped failures silently), and the import
+queue attached the cover itself after `createRecipe`. Now `createRecipe(authorId, input,
+{ reviewPending, coverUrl })` attaches it, right after the recipe's transaction commits, through
+`photoStore.addRecipePhoto(recipeId, { url })`, so the cover is always photo 0. The photo store is
+a fourth, optional argument (`{ photoStore }`) so tests pass one built with in-memory storage and
+a fake fetch.
+
+- **A failed cover keeps the recipe.** The result is `{ id, coverAttached }`; `coverAttached:
+  false` means a cover was asked for and couldn't be attached (fetch failed, not an image, ...). A
+  warning is logged with the photo store's message only. The form shows the toast "Não foi possível
+  anexar a foto da fonte" on the recipe page so the user can add a photo by hand; the queue logs it.
+- **`POST /api/recipes` takes `coverUrl`** (optional, http(s), at most 2048 characters) and
+  returns `coverAttached`. The browser naming a URL the server fetches is no new SSRF surface: the
+  photo store downloads through `safeFetch`, the same guard as a manual import. The form leaves out
+  a URL the schema would refuse, so a bad cover can't block saving the recipe.
+- **Not unified on purpose:** `draftToRecipeInput` (cleaning an unreviewed LLM/JSON-LD draft) and
+  the "no steps → failed" rule stay in the import queue. A form save is a draft the user has
+  already reviewed and may save without a method; a queued import has had no human look at it.

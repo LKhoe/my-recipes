@@ -48,9 +48,17 @@ export const recipeInputSchema = z.object({
 });
 
 // POST /api/recipes: an imported draft is saved as pending review unless the user marks it
-// reviewed on the way in.
+// reviewed on the way in. `coverUrl` is the import's photo, attached server-side as photo 0; the
+// photo store's `safeFetch` (not this schema) keeps it off internal addresses.
 export const createRecipeSchema = recipeInputSchema.extend({
   reviewPending: z.boolean().default(false),
+  coverUrl: z
+    .string()
+    .max(2048)
+    .url()
+    .refine((v) => /^https?:\/\//i.test(v), "http(s) only")
+    .nullable()
+    .optional(),
 });
 
 // PATCH /api/recipes/[id]: `markReviewed` clears the pending-review flag (author only).

@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
-import { afterAll, describe, expect, it } from "vitest";
+import sharp from "sharp";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "@/lib/db";
 import { recipeImage, user } from "@/lib/db/schema";
 import {
@@ -13,6 +14,8 @@ import {
   softDeleteRecipe,
   updateRecipe,
 } from "./recipe";
+import { createPhotoStore, type FetchRemoteImage } from "./photo-store";
+import { createMemoryStorage } from "./storage";
 import { generateShoppingList, getLatestShoppingList } from "./shopping-list";
 
 // Integration test — hits the real dev database (per this project's convention: verify against
@@ -388,5 +391,90 @@ describe("searchRecipesByTitle", () => {
     expect(typo[0]?.id).toBe(lemon);
 
     expect(await searchRecipesByTitle("   ")).toEqual([]);
+  });
+});
+
+// The photo store with in-memory storage and a fake fetch: no S3, no network.
+describe("createRecipe cover photo", () => {
+  const stamp = Date.now();
+  let userId: string;
+  let png: Buffer;
+  let storage: ReturnType<typeof createMemoryStorage>;
+  let fetchRemoteImage: ReturnType<typeof vi.fn<FetchRemoteImage>>;
+  let photoStore: ReturnType<typeof createPhotoStore>;
+
+  const input = {
+    title: `Teste capa ${stamp}`,
+    description: null,
+    servings: 2,
+    prepTime: null,
+    cookTime: null,
+    steps: [{ text: "Asse." }],
+    ingredients: [],
+    categoryIds: [],
+    tags: [],
+    sourceUrl: "https://example.com/bolo",
+    videoUrl: null,
+  };
+
+  beforeAll(async () => {
+    png = await sharp({ create: { width: 40, height: 30, channels: 3, background: "#c96" } }).png().toBuffer();
+    const [created] = await db
+      .insert(user)
+      .values({ email: `recipe-cover-${stamp}@example.com`, name: "Recipe Cover Test" })
+      .returning({ id: user.id });
+    userId = created.id;
+  });
+
+  afterAll(async () => {
+    if (userId) await db.delete(user).where(eq(user.id, userId));
+  });
+
+  beforeEach(() => {
+    storage = createMemoryStorage();
+    fetchRemoteImage = vi.fn<FetchRemoteImage>(async () => ({ body: png, contentType: "image/png" }));
+    photoStore = createPhotoStore({ storage, fetchRemoteImage });
+  });
+
+  it("keeps a YouTube thumbnail as its URL, as photo 0, without downloading it", async () => {
+    const coverUrl = "https://i.ytimg.com/vi/aaaaaaaaaa1/hqdefault.jpg";
+    const created = await createRecipe(userId, input, { coverUrl }, { photoStore });
+
+    expect(created.coverAttached).toBe(true);
+    expect(fetchRemoteImage).not.toHaveBeenCalled();
+    const recipe = await getRecipeById(created.id);
+    expect(recipe!.images).toEqual([expect.objectContaining({ path: coverUrl, order: 0 })]);
+  });
+
+  it("re-hosts a page's photo in the bucket", async () => {
+    const created = await createRecipe(userId, input, { coverUrl: "https://example.com/bolo.png" }, { photoStore });
+
+    expect(created.coverAttached).toBe(true);
+    expect(fetchRemoteImage).toHaveBeenCalledWith(new URL("https://example.com/bolo.png"));
+    const [image] = (await getRecipeById(created.id))!.images;
+    expect(image.order).toBe(0);
+    expect(image.path).toMatch(new RegExp(`^recipes/${created.id}/[^/]+\\.webp$`));
+    expect(storage.objects.has(image.path)).toBe(true);
+  });
+
+  it("keeps the recipe without a photo when the cover can't be fetched", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    fetchRemoteImage.mockRejectedValueOnce(new Error("Não foi possível buscar essa URL de imagem."));
+
+    const created = await createRecipe(userId, input, { coverUrl: "https://example.com/gone.jpg" }, { photoStore });
+
+    expect(created.coverAttached).toBe(false);
+    const recipe = await getRecipeById(created.id);
+    expect(recipe).toMatchObject({ title: input.title, images: [] });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("cover not attached"), expect.any(String));
+    warn.mockRestore();
+  });
+
+  it("attaches nothing when no cover is asked for", async () => {
+    const addRecipePhoto = vi.fn();
+    const created = await createRecipe(userId, input, {}, { photoStore: { addRecipePhoto } });
+
+    expect(created).toEqual({ id: expect.any(String), coverAttached: true });
+    expect(addRecipePhoto).not.toHaveBeenCalled();
   });
 });
