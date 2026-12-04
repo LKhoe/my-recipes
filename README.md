@@ -4,6 +4,23 @@ A private recipe-management app for a small circle of family/friends. See `SPEC.
 product spec and `DECISIONS.md` for choices made where the spec was silent. Deployment to the
 Raspberry Pi is in `DEPLOY.md`.
 
+## Screenshots
+
+Made-up recipes and members, no photos uploaded (a recipe without one shows the chef's hat).
+
+**Receitas** — the circle's recipes, searchable by title, ingredient, category and tag:
+
+![Receitas](docs/screenshots/recipes.jpg)
+
+**A recipe** — ratings, servings scaling, ingredient groups and swaps, the steps with the circle's
+"pulo do gato" tips, cooking mode and "send to the kitchen" (the Echo Show):
+
+![Receita](docs/screenshots/recipe.jpg)
+
+**Planejamento** — the week's meals for the whole circle, which feed the shopping list:
+
+![Planejamento](docs/screenshots/plan.jpg)
+
 ## Local development
 
 Postgres and photo storage (S3, Garage) come from [local-infra](../local-infra) — the same shared
