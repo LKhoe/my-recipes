@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import type { RequestEnvelope } from "ask-sdk-model";
+import { describeAlexaRequest, isAlexaError } from "@/lib/alexa/request-log";
 import { buildSkill } from "@/lib/alexa/skill";
 import { verificationDisabled, verifyAlexaRequest } from "@/lib/alexa/verify";
 
@@ -8,6 +9,7 @@ import { verificationDisabled, verifyAlexaRequest } from "@/lib/alexa/verify";
 let skill: ReturnType<typeof buildSkill> | null = null;
 
 export async function POST(request: NextRequest) {
+  const startedAt = Date.now();
   const skillId = process.env.ALEXA_SKILL_ID;
   if (!skillId && !verificationDisabled()) {
     console.error("[alexa] ALEXA_SKILL_ID is not set");
@@ -31,7 +33,11 @@ export async function POST(request: NextRequest) {
 
   skill ??= buildSkill(skillId);
   try {
-    return NextResponse.json(await skill.invoke(envelope));
+    const answer = await skill.invoke(envelope);
+    const line = `[alexa] ${describeAlexaRequest(envelope, answer, Date.now() - startedAt)}`;
+    if (isAlexaError(envelope)) console.error(line);
+    else console.log(line);
+    return NextResponse.json(answer);
   } catch (err) {
     // A request for another skill id, or one no handler can take.
     console.warn("[alexa] skill refused request:", (err as Error).message);
