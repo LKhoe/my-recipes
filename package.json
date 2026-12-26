@@ -39,7 +39,6 @@
     "@radix-ui/react-tabs": "^1.2.1",
     "@radix-ui/react-tooltip": "^1.4.1",
     "ask-sdk-core": "^2.14.0",
-    "ask-sdk-express-adapter": "^2.14.0",
     "ask-sdk-model": "^1.86.0",
     "better-auth": "^1.7.16",
     "class-variance-authority": "^0.7.1",
