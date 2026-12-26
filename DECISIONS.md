@@ -1276,7 +1276,8 @@ its calls changed once the actual use was clear.
   number, ordinal ("a segunda", custom `ORDINAL` type) or touch. Recipes without a method sort last.
 - **No PIN pairing (`AlexaDevice` table).** A development-mode skill only runs on the developer
   account's devices, so pairing would protect nothing. The endpoint checks Amazon's request
-  signature and timestamp (`ask-sdk-express-adapter`'s verifiers, used without Express) and the
+  signature and timestamp (`lib/alexa/verify.ts`; until 2026-12-25 `ask-sdk-express-adapter`'s
+  verifiers) and the
   skill id (`withSkillId`, fails closed when `ALEXA_SKILL_ID` is unset). `ALEXA_SKIP_VERIFICATION=1`
   is for curl in dev and is ignored under `NODE_ENV=production`.
 - **In-process handlers (`ask-sdk-core`) instead of calling `/api/alexa/*` over HTTP.** The token
@@ -1584,3 +1585,13 @@ a foreign-key 500).
   empty 500; `POST /api/invite` with a JSON `null` body is a 400 (was a 500). Recipe PATCH now
   reads the body before the recipe lookup, so a request that is both malformed and for a missing
   recipe gets 400 instead of 404.
+
+## Alexa signature check without ask-sdk-express-adapter (2026-12-25)
+
+- **The SDK's verifier refuses genuine requests on Node 24.24.** Amazon's signing chain goes on past
+  Amazon Root CA 1 to a certificate signed by Starfield Class 2, a root Node no longer ships, and
+  the SDK wants the whole chain trusted ("Certificate is not trusted"). `lib/alexa/verify.ts` now
+  does the checks with `node:crypto` and stops at the first trusted certificate, as sports-cal and
+  brain-gym already do. The dependency is gone.
+- The test uses a real (expired) chain of Amazon's, checked at a 2023 date against Node's own roots,
+  so a Node bump that drops another root shows up in `npm run check`.
